@@ -1,7 +1,8 @@
 """Vendored from https://github.com/mithro/wafer-space-die-pad-diagrams/make_diagrams.py (Apache-2.0,
 see LICENSE). Modified: the max_px parameter on render_gds_background
-(see extract_dies.DIE_RENDER_MAX_PX). Original module docstring follows,
-verbatim:
+(see extract_dies.DIE_RENDER_MAX_PX); render() reads the background
+once, crops it per corner zoom, and embeds it unresampled in the PDF.
+Original module docstring follows, verbatim:
 
 Generate annotated pad diagrams for each design in the ws-run1 reticle.
 
@@ -16,6 +17,7 @@ The layout is read once; all designs are rendered from that single load.
 
 from __future__ import annotations
 
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -23,10 +25,11 @@ from pathlib import Path
 
 import klayout.db as kdb
 import klayout.lay as klay
-import matplotlib.image as mpimg
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
+import numpy as np
 import segno
+from PIL import Image
 
 REPO = Path(__file__).resolve().parent.parent / "ws-run1"
 OAS = REPO / "layout" / "reticle.oas"
@@ -465,7 +468,6 @@ def _rotate_pad_180(pad: Pad, die_bb: tuple[float, float, float, float]
 
 def _rotate_image_180(path: Path) -> None:
     """Rotate the BG render PNG 180° in-place using PIL."""
-    from PIL import Image
     img = Image.open(path)
     img.rotate(180).save(path)
 
@@ -475,8 +477,41 @@ def _project_code(cell_name: str) -> str:
     return cell_name.split("_", 1)[0]
 
 
+def load_background(path: Path) -> np.ndarray:
+    """The BG render as uint8 RGBA.
+
+    Opaque RGBA rather than the PNG's RGB: given RGB, matplotlib stacks
+    an alpha plane onto the image on every draw. uint8 rather than
+    imread's float32 keeps an 8000 px render at ~200 MB instead of
+    ~790 MB; the PDF backend embeds bytes either way.
+    """
+    with Image.open(path) as im:
+        return np.asarray(im.convert("RGBA"))
+
+
+def crop_image(img: np.ndarray, extent: tuple[float, float, float, float],
+               window: tuple[float, float, float, float]
+               ) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+    """The part of an origin="upper" image covering `window`, with its extent.
+
+    extent and window are (x0, x1, y0, y1) in data units. The crop snaps
+    outward to whole pixels (plus a pixel of margin), so drawing it with
+    the returned extent places every pixel exactly where the full image
+    would.
+    """
+    x0, x1, y0, y1 = extent
+    h_px, w_px = img.shape[:2]
+    sx, sy = w_px / (x1 - x0), h_px / (y1 - y0)
+    c0 = max(0, math.floor((window[0] - x0) * sx) - 1)
+    c1 = min(w_px, math.ceil((window[1] - x0) * sx) + 1)
+    r0 = max(0, math.floor((y1 - window[3]) * sy) - 1)
+    r1 = min(h_px, math.ceil((y1 - window[2]) * sy) + 1)
+    return (np.ascontiguousarray(img[r0:r1, c0:c1]),
+            (x0 + c0 / sx, x0 + c1 / sx, y1 - r1 / sy, y1 - r0 / sy))
+
+
 def _add_corner_zoom(fig: plt.Figure, ax: plt.Axes,
-                     background_image: Path,
+                     img: np.ndarray,
                      die_bb: tuple[float, float, float, float],
                      corner: str,
                      crop_um: float,
@@ -502,8 +537,11 @@ def _add_corner_zoom(fig: plt.Figure, ax: plt.Axes,
         zb = (x1 - crop_um, y0, x1, y0 + crop_um)
 
     axins = ax.inset_axes(axes_bbox, zorder=6)
-    img = mpimg.imread(str(background_image))
-    axins.imshow(img, extent=(x0, x1, y0, y1), origin="upper",
+    # Only the zoomed window: handed the whole die, every inset would
+    # carry (and the PDF embed) its own full-size copy of the render.
+    zimg, zextent = crop_image(img, (x0, x1, y0, y1),
+                               (zb[0], zb[2], zb[1], zb[3]))
+    axins.imshow(zimg, extent=zextent, origin="upper",
                  interpolation="bilinear", aspect="auto")
     axins.set_xlim(zb[0], zb[2])
     axins.set_ylim(zb[1], zb[3])
@@ -634,9 +672,10 @@ def render(cell_name: str, pads: list[Pad], die_bb: tuple[float, float, float, f
     )
 
     # GDS render as background, or plain fill if none supplied.
+    bg_img = None
     if background_image is not None and background_image.exists():
-        img = mpimg.imread(str(background_image))
-        ax.imshow(img, extent=(x0, x1, y0, y1), origin="upper",
+        bg_img = load_background(background_image)
+        ax.imshow(bg_img, extent=(x0, x1, y0, y1), origin="upper",
                   zorder=0, interpolation="bilinear", aspect="auto")
     else:
         ax.add_patch(mpatches.Rectangle(
@@ -984,7 +1023,7 @@ def render(cell_name: str, pads: list[Pad], die_bb: tuple[float, float, float, f
     # collide with any label text. Positions are axes-relative; the
     # inset size in axes fractions is set so the inset comes close to
     # filling the margin corner.
-    if background_image is not None and background_image.exists():
+    if bg_img is not None:
         crop_um = min(ZOOM_CROP_UM, 0.5 * min(die_w, die_h))
         # Fraction of the axes spanned by the margin in each axis.
         margin_fx = margin / total_w
@@ -1000,12 +1039,18 @@ def render(cell_name: str, pads: list[Pad], die_bb: tuple[float, float, float, f
             "br": (1 - margin_fx + pad, pad, inset_w, inset_h),
         }
         for corner, bbox in corner_axes_bbox.items():
-            _add_corner_zoom(fig, ax, background_image, die_bb,
+            _add_corner_zoom(fig, ax, bg_img, die_bb,
                              corner, crop_um, bbox)
 
     fig.savefig(out_png, dpi=180)
     fig.savefig(out_svg)
     if out_pdf is not None:
+        # The PDF embeds the render's own pixels and lets the viewer
+        # scale them: resampled at the figure dpi, the die and its
+        # corner zooms land at ~170 dpi on the printed page.
+        for a in fig.axes + ax.child_axes:
+            for im in a.get_images():
+                im.set_interpolation("none")
         fig.savefig(out_pdf)
     plt.close(fig)
 

@@ -1,9 +1,19 @@
 # Bonding diagrams — ws-run2
 
 One 3-page PDF per design: die pinout, placement, bonding.
-Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 
-## Board `0p5x1` (6 designs)
+## Board `run2-0p5x0p5` @ `5cb4668`, zones refilled (6 designs)
+
+| design | slot | die (µm) | pads | labelled | PDF |
+|---|---|---|---|---|---|
+| CAFE_chip_top_12_7 | 0.5x0.5 | 1936×2531 | 56 | 56 | CAFE_chip_top_12_7_0.5x0.5.pdf |
+| DPK2_chip_top_13_7 | 0.5x0.5 | 1936×2531 | 56 | 56 | DPK2_chip_top_13_7_0.5x0.5.pdf |
+| QZ80_chip_top_14_6 | 0.5x0.5 | 1936×2531 | 56 | 56 | QZ80_chip_top_14_6_0.5x0.5.pdf |
+| SALU_chip_top_13_6 | 0.5x0.5 | 1936×2531 | 56 | 56 | SALU_chip_top_13_6_0.5x0.5.pdf |
+| TQVA_chip_top_13_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVA_chip_top_13_8_0.5x0.5.pdf |
+| TQVD_chip_top_14_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVD_chip_top_14_8_0.5x0.5.pdf |
+
+## Board `run2-0p5x1` @ `5cb4668`, zones refilled (6 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -14,7 +24,7 @@ Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 | HZ80_chip_top_12_2 | 0.5x1 | 1936×5122 | 72 | 72 | HZ80_chip_top_12_2_0.5x1.pdf |
 | RLCM_RLCMV4_filled_14_2 | 0.5x1 | 1936×5122 | 72 | 72 | RLCM_RLCMV4_filled_14_2_0.5x1.pdf |
 
-## Board `1x0p5` (15 designs)
+## Board `run2-1x0p5` @ `5cb4668`, zones refilled (15 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -34,7 +44,7 @@ Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 | PSOC_chip_top_6_6 | 1x0.5 | 3932×2531 | 72 | 72 | PSOC_chip_top_6_6_1x0.5.pdf |
 | TQVC_chip_top_0_8 | 1x0.5 | 3932×2531 | 72 | 72 | TQVC_chip_top_0_8_1x0.5.pdf |
 
-## Board `1x1` (12 designs)
+## Board `run2-1x1` @ `5cb4668`, zones refilled (12 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -50,17 +60,6 @@ Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 | T26A_tt_gf_wrapper_0_4 | 1x1 | 3932×5122 | 74 | 74 | T26A_tt_gf_wrapper_0_4_1x1.pdf |
 | T26B_tt_gf_wrapper_2_4 | 1x1 | 3932×5122 | 74 | 74 | T26B_tt_gf_wrapper_2_4_1x1.pdf |
 | WSLG_chip_top_10_2 | 1x1 | 3932×5122 | 74 | 74 | WSLG_chip_top_10_2_1x1.pdf |
-
-## Board `tqva` (6 designs)
-
-| design | slot | die (µm) | pads | labelled | PDF |
-|---|---|---|---|---|---|
-| CAFE_chip_top_12_7 | 0.5x0.5 | 1936×2531 | 56 | 56 | CAFE_chip_top_12_7_0.5x0.5.pdf |
-| DPK2_chip_top_13_7 | 0.5x0.5 | 1936×2531 | 56 | 56 | DPK2_chip_top_13_7_0.5x0.5.pdf |
-| QZ80_chip_top_14_6 | 0.5x0.5 | 1936×2531 | 56 | 56 | QZ80_chip_top_14_6_0.5x0.5.pdf |
-| SALU_chip_top_13_6 | 0.5x0.5 | 1936×2531 | 56 | 56 | SALU_chip_top_13_6_0.5x0.5.pdf |
-| TQVA_chip_top_13_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVA_chip_top_13_8_0.5x0.5.pdf |
-| TQVD_chip_top_14_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVD_chip_top_14_8_0.5x0.5.pdf |
 
 ## No PCB — custom pad ring (4 designs)
 

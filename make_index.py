@@ -45,17 +45,25 @@ def matching_board(design: dict, cobs: list[dict],
     "designs" claims it outright; everything else is matched
     geometrically (pad count + die site) among the boards serving a slot
     — a design-specific board (e.g. MOSB's round COB) never takes an
-    unclaimed die.
+    unclaimed die. Claims are scoped to the design's reticle: every
+    wafer run re-spins each slot board.
     """
-    claims = [bid for bid, e in boards_kb.items()
-              if design["name"] in e.get("designs", ())]
+    reticle = design.get("reticle")
+
+    def serves_run(e: dict) -> bool:
+        declared = e.get("reticles")
+        return not reticle or not declared or reticle in declared
+
+    claims = [bid for bid, e in boards_kb.items() if serves_run(e)
+              and design["name"] in e.get("designs", ())]
     if claims:
         for cob in cobs:
             if cob["board"] == claims[0]:
                 return cob
         raise SystemExit(f"{design['name']}: claimed by board {claims[0]} "
                          f"but tmp/cob/{claims[0]}.json is missing")
-    slot_boards = {bid for bid, e in boards_kb.items() if e.get("slot")}
+    slot_boards = {bid for bid, e in boards_kb.items()
+                   if serves_run(e) and e.get("slot")}
     dw, dh = design["die_w_um"] / 1000.0, design["die_h_um"] / 1000.0
     matches = []
     for cob in cobs:
@@ -78,6 +86,7 @@ def matching_board(design: dict, cobs: list[dict],
 def main() -> None:
     cobs = [json.loads(p.read_text()) for p in sorted(COB_DIR.glob("*.json"))]
     revs = {c["board"]: c.get("rev", "?")[:7] for c in cobs}
+    refilled = {c["board"] for c in cobs if c.get("refilled")}
     boards_kb = load_boards()
 
     pads_files = sorted((REPO / "tmp").glob("*/pads.json"))
@@ -105,10 +114,11 @@ def main() -> None:
                 "rendered": rendered,
                 "pdf": pdf,
             })
-        write_index(reticle, rows, revs)
+        write_index(reticle, rows, revs, refilled)
 
 
-def write_index(reticle: str, rows: list[dict], revs: dict[str, str]) -> None:
+def write_index(reticle: str, rows: list[dict], revs: dict[str, str],
+                refilled: set[str] = frozenset()) -> None:
     by_board: dict[str, list[dict]] = {}
     for r in rows:
         by_board.setdefault(r["board"], []).append(r)
@@ -117,8 +127,6 @@ def write_index(reticle: str, rows: list[dict], revs: dict[str, str]) -> None:
         f"# Bonding diagrams — {reticle}",
         "",
         "One 3-page PDF per design: die pinout, placement, bonding.",
-        "Boards pinned at chip-on-board-wire-bonded-pcbs "
-        f"`{next(iter(revs.values()))}`.",
         "",
     ]
     for board in sorted(by_board, key=lambda b: (b == "—", b)):
@@ -130,7 +138,11 @@ def write_index(reticle: str, rows: list[dict], revs: dict[str, str]) -> None:
                       "rings most likely have no breakout PCB.",
                       ""]
         else:
-            lines += [f"## Board `{board}` ({len(group)} designs)", ""]
+            rev = revs.get(board)
+            at = f" @ `{rev}`" if rev else ""
+            if board in refilled:
+                at += ", zones refilled"
+            lines += [f"## Board `{board}`{at} ({len(group)} designs)", ""]
         lines += [
             "| design | slot | die (µm) | pads | labelled | PDF |",
             "|---|---|---|---|---|---|",

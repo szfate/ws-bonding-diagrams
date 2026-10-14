@@ -8,10 +8,14 @@ Rotation semantics (die or view relative to a reference frame):
     also the frame of tmp/<reticle>/pads.json (180 for run-1, 0 for
     ws-run2).
   view_rotation_deg — pages 2-3 drawing rotation about the padring
-    origin (ws-run2: 180 → pin-1 bottom-left). The die's drawn
-    orientation is placement ⊕ view; the physical placement rotation
-    lives on the parsed COB JSON (parse_pcb default 180) and pages 2-3
-    draw the die in the page-1 frame for all current configs.
+    origin, for boards authored opposite to the wanted page view (the
+    run-1 boards draw pad-1 top-right, so ws-run2 renders on them
+    rotated 180°). The run-2 boards are authored in their final
+    orientation (pad-1 bottom-left, QR bottom-left), so ws-run2 pins 0
+    now. The die's drawn orientation is placement + footprint rotation
+    ⊕ view; the physical placement rotation lives on the parsed COB
+    JSON (parse_pcb default 180) and pages 2-3 draw the die in the
+    page-1 frame for all current configs.
 
 Spec metadata (die_thickness_um, bond.*) is stored but not yet rendered
 on the diagrams.

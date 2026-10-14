@@ -6,6 +6,7 @@
       "pcb": "run-1/1x1-cob/1x1-mezzanine.kicad_pcb",
       "slot": "1x1",
       "designs": [],
+      "reticles": ["ws-run1"],
       "ring_count": 74,
       "extra_nums": [
         "75",
@@ -28,6 +29,7 @@
       "pcb": "run-1/1x0p5-cob/mezzanine-1x0p5.kicad_pcb",
       "slot": "1x0.5",
       "designs": [],
+      "reticles": ["ws-run1"],
       "ring_count": 72,
       "extra_nums": [
         "75",
@@ -42,7 +44,10 @@
       "die_site_mm": [
         4.2,
         2.8
-      ]
+      ],
+      "die_placement_rotation_deg": 0,
+      "wire_max_mm": 3.3,
+      "wire_max_angle_deg": 90
     },
     "0p5x1": {
       "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
@@ -50,6 +55,7 @@
       "pcb": "run-1/0p5x1-cob/mezzanine-0p5x1.kicad_pcb",
       "slot": "0.5x1",
       "designs": [],
+      "reticles": ["ws-run1"],
       "ring_count": 72,
       "extra_nums": [
         "75",
@@ -64,7 +70,8 @@
       "die_site_mm": [
         2.5,
         5.5
-      ]
+      ],
+      "wire_max_mm": 3.4
     },
     "tqva": {
       "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
@@ -72,6 +79,7 @@
       "pcb": "run-1/tqva-cob/tqva-cob.kicad_pcb",
       "slot": "0.5x0.5",
       "designs": [],
+      "reticles": ["ws-run1"],
       "ring_count": 56,
       "extra_nums": [
         "57",
@@ -86,7 +94,96 @@
       "die_site_mm": [
         2.5,
         3.2
-      ]
+      ],
+      "wire_max_mm": 3.2
+    },
+    "run2-1x1": {
+      "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
+      "rev": "5cb466897372ac6c9df03142287858c1c8b1c9a7",
+      "pcb": "run-2/1x1-cob/1x1-mezzanine.kicad_pcb",
+      "slot": "1x1",
+      "designs": [],
+      "reticles": ["ws-run2"],
+      "ring_count": 74,
+      "extra_nums": [
+        "75",
+        "76",
+        "77",
+        "78",
+        "79",
+        "80",
+        "81"
+      ],
+      "qr_alignment": "copper-circle",
+      "die_site_mm": [
+        9.4,
+        10.23
+      ],
+      "die_placement_rotation_deg": 180
+    },
+    "run2-1x0p5": {
+      "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
+      "rev": "5cb466897372ac6c9df03142287858c1c8b1c9a7",
+      "pcb": "run-2/1x0p5-cob/mezzanine-1x0p5.kicad_pcb",
+      "slot": "1x0.5",
+      "designs": [],
+      "reticles": ["ws-run2"],
+      "ring_count": 72,
+      "extra_nums": [
+        "75"
+      ],
+      "qr_alignment": "silk-circle",
+      "die_site_mm": [
+        4.2,
+        2.8
+      ],
+      "die_placement_rotation_deg": 0,
+      "wire_max_mm": 3.3,
+      "wire_max_angle_deg": 90
+    },
+    "run2-0p5x1": {
+      "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
+      "rev": "5cb466897372ac6c9df03142287858c1c8b1c9a7",
+      "pcb": "run-2/0p5x1-cob/mezzanine-0p5x1.kicad_pcb",
+      "slot": "0.5x1",
+      "designs": [],
+      "reticles": ["ws-run2"],
+      "ring_count": 72,
+      "extra_nums": [
+        "75",
+        "76",
+        "77",
+        "78",
+        "79",
+        "80",
+        "81"
+      ],
+      "qr_alignment": "copper-circle",
+      "die_site_mm": [
+        2.5,
+        5.5
+      ],
+      "die_placement_rotation_deg": 180,
+      "wire_max_mm": 3.4
+    },
+    "run2-0p5x0p5": {
+      "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
+      "rev": "5cb466897372ac6c9df03142287858c1c8b1c9a7",
+      "pcb": "run-2/0p5x0p5-cob/0p5x0p5-cob.kicad_pcb",
+      "slot": "0.5x0.5",
+      "designs": [],
+      "reticles": ["ws-run2"],
+      "ring_count": 56,
+      "extra_nums": [
+        "57"
+      ],
+      "qr_alignment": "copper-circle",
+      "die_site_mm": [
+        2.5,
+        3.2
+      ],
+      "die_placement_rotation_deg": 180,
+      "wire_max_mm": 3.2
     },
     "mosb": {
       "git": "https://github.com/mosbiuschip/WaferSpace_COB_70pins.git",
@@ -98,6 +195,7 @@
         "MOSB_chip_top_4_0",
         "MOSB_chip_top_4_2"
       ],
+      "reticles": ["ws-run1"],
       "ring_count": 74,
       "extra_nums": [
         "75",

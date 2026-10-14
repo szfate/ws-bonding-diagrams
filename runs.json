@@ -12,7 +12,7 @@
   "runs": {
     "ws-run2": {
       "page1_die_rotation_deg": 0,
-      "view_rotation_deg": 180
+      "view_rotation_deg": 0
     }
   },
   "dies": {}

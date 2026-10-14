@@ -11,14 +11,16 @@ number in the footer):
   2. die placement — the COB breakout rendered from tmp/cob/<variant>.json
       with the two-tone die render placed in the cavity, plus the
       orientation indicator: the die's QR cell highlighted with a
-      magnified inset, the board's rocket logo ringed, and the
-      bilingual (EN/中文) align-QR-to-rocket note. The die render and the
-      view orientation are config-driven per run (runs.json): run-1
-      draws the display frame (die render 180° from GDS, QR top-right,
-      die placed 180° from GDS — both rotations cancel), while ws-run2
-      stores GDS-frame data and rotates the drawn view 180° about the
-      padring origin (pin-1 marker bottom-left, die in GDS frame); the
-      rotations still cancel in the drawn result;
+      magnified inset, the board's alignment marker ringed (rocket logo,
+      copper circle, or silk circle — per board), and the bilingual
+      (EN/中文) align note. The die render and the view orientation are
+      config-driven per run (runs.json): run-1 stores display-frame data
+      (die 180° from GDS, QR top-right — the boards are authored pad-1
+      top-right), while ws-run2 stores GDS-frame data; the run-2 boards
+      are authored in their final orientation (pad 1, die QR and the
+      orientation through-hole bottom-left; the top-right silk triangle
+      is decorative and ignored), so ws-run2 draws them unrotated with
+      the die in the GDS frame (QR bottom-left);
   3. bonding — page 2 plus the bond wires, one black wire per pad.
      COB pads are numbered 0-based on the drawing to match the die
      (physical PCB pads are +1).
@@ -28,10 +30,12 @@ All pages are A4 portrait.
 Coordinates: padring frame in mm, plotted math-up — die centered on the
 padring origin, KiCad y-down negated on y (see verify_mapping.py).
 
-Per-page PNG previews land in tmp/pages/ for eyeballing.
+With --previews, per-page PNG previews land in tmp/<reticle>/pages/
+for eyeballing. Designs render in parallel (--jobs, default 4).
 
 Usage:
     uv run make_bonding_diagrams.py [--designs WSLG_chip_top_10_2 ...]
+                                    [--previews] [--jobs N]
 """
 
 from __future__ import annotations
@@ -42,9 +46,11 @@ import json
 import math
 import shutil
 import subprocess
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
+import klayout.db as kdb
 import matplotlib.font_manager as font_manager
 import matplotlib.image as mpimg
 import matplotlib.pyplot as plt
@@ -65,6 +71,8 @@ from make_diagrams import (  # noqa: E402  (vendored, see its module header)
     WSIP_CELL_UM,
     _wsip_corners,
     classify_net,
+    crop_image,
+    load_background,
 )
 from plot_pcb import CLASS_COLORS, centered_rect, net_class  # noqa: E402
 from verify_mapping import extra_pads  # noqa: E402
@@ -148,15 +156,16 @@ PCB_STYLE = {
 WIRE_DIAMETER_MM = 0.025
 WIRE_COLOR = "#111111"
 
-# Raster resample target for savefig to PDF. matplotlib embeds imshow
-# images resampled to (displayed inches × savefig dpi) — the figure dpi
-# default (100) crushed the 8000 px die render to ~90×117 px. At 2400
-# the die lands at ~2800–3400 px embedded (still downsampled from the
-# 8000 px source, ≈1000+ dpi on paper) and the QR zoom inset at ~1750 px.
-# Vector content is unaffected; only raster artists use this grid.
-# The die imshows must use interpolation="nearest" alongside this: any
-# smoothing filter invents gray values in the two-tone dithered render,
-# which flate cannot compress (GD03's die stream alone was 10.9 MB).
+# Raster resample target for savefig to PDF. matplotlib embeds resampled
+# imshow images at (displayed inches × savefig dpi) — the figure dpi
+# default (100) would crush the header logo. Vector content is
+# unaffected; only resampled raster artists use this grid.
+# The die imshows bypass it with interpolation="none": the PDF backend
+# then embeds the render's own pixels and the viewer scales them, so
+# matplotlib never resamples the 8000 px array (several GB and most of
+# the render time per page). Any smoothing filter would also invent gray
+# values in the two-tone dithered render, which flate cannot compress
+# (GD03's die stream alone was 10.9 MB).
 PDF_RASTER_DPI = 2400
 
 # Placement-page orientation indicator: dark red fiducial marks — a
@@ -166,19 +175,25 @@ PDF_RASTER_DPI = 2400
 FIDUCIAL_COLOR = "#9b1b1b"
 # Factory-facing callouts in English and Chinese (matplotlib falls back
 # per glyph to the first installed CJK family — see cjk_families()).
-# The die QR aligns to the board's rocket logo — except when the padring
-# carries its own copper circle marker next to pad 0 (0.5x1 board, where
-# the rocket sits in the opposite corner by design).
+# What the die QR aligns to, per board family: the board's rocket logo
+# (run-1 1x1/1x0.5), the padring's copper circle next to pad 0 (run-1
+# 0.5x0.5/0.5x1, every run-2 board except the 1x0.5), or the 1x0.5
+# padring's silkscreen circle next to pad 0. Pads are labelled 0-based
+# on the drawing (physical pad N = die pad N-1 = label N-1).
 FIDUCIAL_NOTE_ROCKET = "ALIGN DIE QR CODE WITH BOARD ROCKET"
 FIDUCIAL_NOTE_ROCKET_ZH = "将芯片二维码与板上火箭对齐"
 FIDUCIAL_NOTE_CIRCLE = "ALIGN DIE QR CODE WITH COPPER CIRCLE NEXT TO PAD 0"
 FIDUCIAL_NOTE_CIRCLE_ZH = "将芯片二维码与焊盘0旁的铜圆点对齐"
+FIDUCIAL_NOTE_SILK = "ALIGN DIE QR CODE WITH SILK CIRCLE NEXT TO PAD 0"
+FIDUCIAL_NOTE_SILK_ZH = "将芯片二维码与焊盘0旁的丝印圆点对齐"
 QR_LABEL = "die QR"
 QR_LABEL_ZH = "芯片二维码"
 ROCKET_LABEL = "board rocket"
 ROCKET_LABEL_ZH = "板上火箭"
 CIRCLE_LABEL = "copper circle"
 CIRCLE_LABEL_ZH = "铜圆点"
+SILK_LABEL = "silk circle"
+SILK_LABEL_ZH = "丝印圆点"
 QR_ZOOM_VIEW_MM = 0.28   # inset view width (plot mm), centred on the QR cell
 QR_ZOOM_W_FRAC = 0.088   # inset width as figure fraction (square on paper)
 
@@ -223,9 +238,10 @@ def die_pad_mm(pad: dict, die_bb: list[float]) -> tuple[float, float, float, flo
     onto the board frame: the die is placed 180°-rotated relative to
     GDS in the cavity, which cancels the y flip into the y-up plot
     frame (see PAD_MAPPING.md §4 in the sibling repo). GDS-frame data
-    (ws-run2, page1_die_rotation_deg == 0) draws in the same frame
-    because the view is additionally rotated 180° — the two rotations
-    cancel in the drawn result.
+    (ws-run2, page1_die_rotation_deg == 0) also draws 1:1 — the run-2
+    boards seat the die GDS-oriented in the board frame (the padring
+    footprint's own 180° placement absorbs the rotation), so pages 2-3
+    draw the stored data as-is (render_design checks the combination).
     """
     cx0 = 0.5 * (die_bb[0] + die_bb[2])
     cy0 = 0.5 * (die_bb[1] + die_bb[3])
@@ -449,12 +465,13 @@ def board_bounds(cob: dict) -> tuple[float, float, float, float]:
 def data_pt_per_mm(ax: plt.Axes) -> float:
     """Page points per data mm, after aspect-equal box adjustment.
 
-    Callers must have set the final limits first; the canvas draw lets
+    Callers must have set the final limits first; apply_aspect lets
     the equal-aspect machinery shrink the axes box so the extent is the
-    true applied scale.
+    true applied scale — without a full canvas draw, which would
+    rasterize the die render each time.
     """
     fig = ax.figure
-    fig.canvas.draw()  # idempotent; backend is Agg in this pipeline
+    ax.apply_aspect()
     bb = ax.get_window_extent()
     x0, x1 = ax.get_xlim()
     return bb.width / (x1 - x0) * 72.0 / fig.dpi
@@ -489,72 +506,99 @@ def _arc_points(start: tuple, mid: tuple, end: tuple, n: int = 33) -> list:
             for i in range(n)]
 
 
-def _draw_shapes(ax: plt.Axes, shapes: list, style: dict, zorder: float,
-                 cob: dict | None = None,
-                 pt_per_mm: float | None = None,
-                 outline_only: tuple = (),
-                 xf=None) -> None:
-    """Outline-style graphics (line/rect/poly/circle/arc) in global mm.
+# Integer grid for the board-layer booleans: 10 nm per klayout unit.
+REGION_DBU = 1e-5
 
-    With pt_per_mm, each shape's own KiCad stroke width is drawn true to
-    scale; otherwise the linewidth in `style` is used as-is. Shapes KiCad
-    marks fill=yes (e.g. the logo's silk artwork) are drawn filled with
-    the style color and no edge — except `outline_only` types, which
-    always draw as outlines (the fab's serial-number marking box is
-    fill=yes in KiCad but is a placeholder frame, not painted silk). `xf`
-    overrides the point transform (footprint-local graphics).
+
+def _capsule(p0: tuple, p1: tuple, width: float, n: int = 12) -> list:
+    """Outline of a round-capped stroke from p0 to p1 (a KiCad track or
+    graphic line), as a polygon; a zero-length stroke is a circle."""
+    (x0, y0), (x1, y1) = p0, p1
+    r = width / 2
+    a = math.atan2(y1 - y0, x1 - x0)
+    return ([(x1 + r * math.cos(a - math.pi / 2 + math.pi * i / n),
+              y1 + r * math.sin(a - math.pi / 2 + math.pi * i / n))
+             for i in range(n + 1)]
+            + [(x0 + r * math.cos(a + math.pi / 2 + math.pi * i / n),
+                y0 + r * math.sin(a + math.pi / 2 + math.pi * i / n))
+               for i in range(n + 1)])
+
+
+def _shape_polys(shape: dict, pt, min_stroke_mm: float = 0.0,
+                 outline_only: tuple = ()) -> list:
+    """One KiCad graphic (line/rect/poly/circle/arc) as plot-frame polygons.
+
+    `pt` maps the shape's own coordinates to the plot frame. Shapes KiCad
+    marks fill=yes (e.g. the logo's silk artwork) become their own
+    outline polygon — except `outline_only` types, which always come out
+    as strokes (the fab's serial-number marking box is fill=yes in KiCad
+    but is a placeholder frame, not painted silk). Everything else is
+    stroked at its KiCad width (at least min_stroke_mm, so hairlines
+    survive the page scale), one round-capped polygon per segment.
     """
+    stype = shape["type"]
+    if stype == "line" and "start" in shape:
+        ring, closed = [pt(shape["start"]), pt(shape["end"])], False
+    elif stype == "rect" and "start" in shape:
+        (sx, sy), (ex, ey) = shape["start"], shape["end"]
+        ring, closed = [pt(c) for c in ((sx, sy), (ex, sy), (ex, ey), (sx, ey))], True
+    elif stype == "poly" and shape.get("pts"):
+        ring, closed = [pt(c) for c in shape["pts"]], True
+        if len(ring) == 4:
+            # KiCad exports rects as 4-point polys too (run-2's marking
+            # box) — treat axis-aligned quads as rects so outline_only
+            # still catches them. nm-level coordinate jitter (…949434 vs
+            # …949433): round to 0.1 µm before the distinctness test.
+            xs = {round(c[0], 4) for c in shape["pts"]}
+            ys = {round(c[1], 4) for c in shape["pts"]}
+            if len(xs) == 2 and len(ys) == 2:
+                stype = "rect"
+    elif stype == "circle" and "center" in shape:
+        (cx, cy), (ex, ey) = pt(shape["center"]), pt(shape["end"])
+        r = math.hypot(ex - cx, ey - cy)
+        ring, closed = [(cx + r * math.cos(2 * math.pi * i / 72),
+                         cy + r * math.sin(2 * math.pi * i / 72))
+                        for i in range(72)], True
+    elif stype == "arc" and "mid" in shape:
+        ring, closed = _arc_points(pt(shape["start"]), pt(shape["mid"]),
+                                   pt(shape["end"])), False
+    else:
+        return []
+    if closed and shape.get("fill") and stype not in outline_only:
+        return [ring]
+    width = max(shape.get("stroke_mm") or 0.1, min_stroke_mm)
+    if closed:
+        ring = ring + ring[:1]
+    return [_capsule(p0, p1, width) for p0, p1 in zip(ring, ring[1:])]
 
-    def pt(p: tuple) -> tuple:
-        if xf:
-            return xf(p)
-        return to_plot(cob, *p) if cob else (p[0], -p[1])
 
-    for shape in shapes:
-        call_style = dict(style)
-        if pt_per_mm is not None and shape.get("stroke_mm"):
-            call_style["lw"] = max(shape["stroke_mm"] * pt_per_mm, 0.3)
-        filled = bool(shape.get("fill")) and shape["type"] not in outline_only
-        if shape["type"] == "line" and "start" in shape:
-            (x0, y0), (x1, y1) = pt(shape["start"]), pt(shape["end"])
-            ax.plot([x0, x1], [y0, y1], zorder=zorder, **call_style)
-        elif shape["type"] == "rect" and "start" in shape:
-            (x0, y0) = pt(shape["start"])
-            (x1, y1) = pt(shape["end"])
-            if filled:
-                ax.add_patch(Rectangle(
-                    (min(x0, x1), min(y0, y1)), abs(x1 - x0), abs(y1 - y0),
-                    facecolor=call_style.pop("color"), edgecolor="none",
-                    zorder=zorder, **call_style))
-            else:
-                ax.add_patch(Rectangle(
-                    (min(x0, x1), min(y0, y1)), abs(x1 - x0), abs(y1 - y0),
-                    fill=False, zorder=zorder, **call_style))
-        elif shape["type"] == "poly" or "pts" in shape:
-            if filled:
-                ax.add_patch(Polygon([pt(p) for p in shape["pts"]],
-                                     closed=True, facecolor=call_style.pop("color"),
-                                     edgecolor="none", zorder=zorder, **call_style))
-            else:
-                ax.add_patch(Polygon([pt(p) for p in shape["pts"]],
-                                     closed=True, fill=False, zorder=zorder, **call_style))
-        elif shape["type"] == "circle" and "center" in shape:
-            (cx, cy) = pt(shape["center"])
-            (ex, ey) = pt(shape["end"])
-            r = math.hypot(ex - cx, ey - cy)
-            if filled:
-                ax.add_patch(Circle((cx, cy), r,
-                                    facecolor=call_style.pop("color"),
-                                    edgecolor="none", zorder=zorder,
-                                    **call_style))
-            else:
-                ax.add_patch(Circle((cx, cy), r, fill=False,
-                                    zorder=zorder, **call_style))
-        elif shape["type"] == "arc" and "mid" in shape:
-            pts = _arc_points(pt(shape["start"]), pt(shape["mid"]),
-                              pt(shape["end"]))
-            ax.plot([p[0] for p in pts], [p[1] for p in pts],
-                    zorder=zorder, **call_style)
+def _region(polys: list) -> kdb.Region:
+    """Union of plot-frame polygons (mm) as a merged klayout region."""
+    region = kdb.Region()
+    for pts in polys:
+        if len(pts) >= 3:
+            region.insert(kdb.DPolygon([kdb.DPoint(x, y) for x, y in pts])
+                          .to_itype(REGION_DBU))
+    return region.merged()
+
+
+def _draw_region(ax: plt.Axes, region: kdb.Region, zorder: float,
+                 **style) -> None:
+    """Add a region to the axes as one compound patch (holes included:
+    klayout orients hulls and holes oppositely, so the default nonzero
+    fill leaves the holes open)."""
+    verts, codes = [], []
+    for poly in region.each():
+        dpoly = poly.to_dtype(REGION_DBU)
+        rings = [dpoly.each_point_hull()]
+        rings += [dpoly.each_point_hole(i) for i in range(dpoly.holes())]
+        for ring in rings:
+            pts = [(p.x, p.y) for p in ring]
+            verts.extend(pts + pts[:1])
+            codes.extend([MplPath.MOVETO] + [MplPath.LINETO] * (len(pts) - 1)
+                         + [MplPath.CLOSEPOLY])
+    if verts:
+        ax.add_patch(PathPatch(MplPath(verts, codes), zorder=zorder, **style))
 
 
 def draw_board(ax: plt.Axes, cob: dict, fs: float, show_numbers: bool = True,
@@ -586,157 +630,93 @@ def draw_board(ax: plt.Axes, cob: dict, fs: float, show_numbers: bool = True,
                                  closed=True, facecolor=PCB_STYLE["mask"],
                                  edgecolor="#6f7a75", lw=1.2 * fs, zorder=0.5))
 
-    # Front copper under the mask: pour islands + traces (muted) + vias.
-    # The padring's GND stitch "pads" (76-81) are plated thru-holes like
-    # any via — KiCad models them as circle pads, but they render as
-    # holes: barrel + drill, both here and in the exposed-mask pass.
-    # The via loops take board-global coords; parse_pcb already resolved
-    # the padring pads' global placement into gx/gy.
+    # The board layers are composed with polygon booleans rather than
+    # per-primitive z-order: what a spot looks like depends on which
+    # layers overlap there (copper inside vs outside a mask opening, silk
+    # except over an opening), which draw order alone cannot express.
+    def g_pt(p: tuple) -> tuple:   # board-global coords
+        return to_plot(cob, *p)
+
+    def l_pt(p: tuple) -> tuple:   # padring-footprint-local coords
+        return local_to_plot(cob, *p)
+
+    # Front copper, in two tones under the mask: the pour, and everything
+    # routed — tracks at their KiCad widths, the teardrops that widen
+    # them (zones in the file, but part of the trace), and footprint
+    # copper artwork (the logo's rocket, the padring's QR-alignment
+    # circle and corner fiducial squares).
+    zones = [z for z in cob.get("zone_polygons", []) if z["layer"] == "F.Cu"]
+    pour = _region([[g_pt(p) for p in z["pts"]]
+                    for z in zones if not z.get("teardrop")])
+    trace_polys = [[g_pt(p) for p in z["pts"]]
+                   for z in zones if z.get("teardrop")]
+    trace_polys += [_capsule(g_pt(s["start"]), g_pt(s["end"]),
+                             s.get("width", 0.1))
+                    for s in cob.get("segments", []) if s["layer"] == "F.Cu"]
+    # Mask openings: the padring's F.Mask shapes (boards open the cavity
+    # in several — 1x0.5: inner die rect + beveled cavity poly), plus
+    # copper artwork that opens the mask over itself (KiCad 8 puts
+    # `(layers "F.Cu" "F.Mask")` on one poly = exposed copper).
+    opening_polys = [poly for shape in cob["graphics"].get("F.Mask", [])
+                     for poly in _shape_polys(dict(shape, fill=True), l_pt)]
+    for shapes, pt in ((cob["board_graphics"].get("F.Cu", []), g_pt),
+                       (cob["graphics"].get("F.Cu", []), l_pt)):
+        for shape in shapes:
+            polys = _shape_polys(dict(shape, fill=True), pt)
+            trace_polys += polys
+            if "F.Mask" in shape.get("layers", ()):
+                opening_polys += polys
+    trace = _region(trace_polys)
+    opening = _region(opening_polys)
+
+    # Silkscreen: the padring footprint's (filled corner dot, edge marks)
+    # and the board's (pin-1 marker, logo, marking box — the box reserves
+    # space for the fab's serial number, so it reads as a frame, not
+    # painted silk). Manufacturers suppress silk over mask openings. Eco
+    # layers are assembly planning, not bonding info — skipped.
+    min_stroke_mm = 0.3 / pt_per_mm
+    silk = _region(
+        [poly for shapes, pt in ((cob["graphics"].get("F.SilkS", []), l_pt),
+                                 (cob["board_graphics"].get("F.SilkS", []), g_pt))
+         for shape in shapes
+         for poly in _shape_polys(shape, pt, min_stroke_mm,
+                                  outline_only=("rect",))]) - opening
+
+    # Bottom to top: copper under the mask (muted), the openings as
+    # exposed laminate, the copper inside them (bright), holes, silk.
+    # The die render (zorder 2, draw_die) covers the cavity copper.
+    _draw_region(ax, pour, 1.0, facecolor=PCB_STYLE["pour"], edgecolor="none")
+    _draw_region(ax, trace, 1.1, facecolor=PCB_STYLE["trace"], edgecolor="none")
+    _draw_region(ax, opening, 1.2, facecolor=PCB_STYLE["bare"],
+                 edgecolor=PCB_STYLE["cu"], lw=0.5 * fs)
+    _draw_region(ax, (pour + trace) & opening, 1.3,
+                 facecolor=PCB_STYLE["cu"], edgecolor="none")
+
+    # Plated holes above the copper (a via sits on the trace it lands
+    # on) but under the silk, which prints across them: vias,
+    # plus the padring's GND stitch "pads" (76-81) — KiCad models them as
+    # circle pads, but they render as holes: barrel + drill. The loop
+    # takes board-global coords; parse_pcb already resolved the padring
+    # pads' global placement into gx/gy.
     stitch_vias = [{"x_mm": p["gx_mm"], "y_mm": p["gy_mm"],
                     "size_mm": p["size_mm"][0], "drill_mm": p.get("drill_mm")}
                    for p in cob["pads"]
                    if p["num"] in extras and p["type"] == "thru_hole"]
-    pour_pts = [p["pts"] for p in cob.get("zone_polygons", [])
-                if p["layer"] == "F.Cu"]
-    for pts in pour_pts:
-        ax.add_patch(Polygon([to_plot(cob, px, py) for px, py in pts],
-                             closed=True, facecolor=PCB_STYLE["pour"],
-                             edgecolor="none", zorder=1))
-    f_segs = [to_plot(cob, px, py)
-              for s in cob.get("segments", []) if s["layer"] == "F.Cu"
-              for px, py in (s["start"], s["end"])]
-    # True-to-scale trace widths: KiCad mm → axes data scale.
-    f_widths = [s.get("width", 0.1) * pt_per_mm
-                for s in cob.get("segments", []) if s["layer"] == "F.Cu"]
-    ax.add_collection(LineCollection(
-        [(f_segs[i], f_segs[i + 1]) for i in range(0, len(f_segs), 2)],
-        colors=PCB_STYLE["trace"], linewidths=f_widths, capstyle="round",
-        zorder=1.2))
+    # Non-padring thru-hole pads render the same way: run-2 boards carry
+    # a 1.4 mm pin1_fiducial hole (J1) in the bottom-left corner — the
+    # board-orientation landmark, so the page must show it.
+    stitch_vias += cob.get("thru_holes", [])
     for v in [*cob.get("vias", []), *stitch_vias]:
         (vx, vy) = to_plot(cob, v["x_mm"], v["y_mm"])
         ax.add_patch(Circle((vx, vy), v["size_mm"] / 2,
-                            facecolor=PCB_STYLE["via"], edgecolor="none", zorder=1.4))
+                            facecolor=PCB_STYLE["via"], edgecolor="none",
+                            zorder=1.6))
         if v.get("drill_mm"):
             ax.add_patch(Circle((vx, vy), v["drill_mm"] / 2,
                                 facecolor=PCB_STYLE["drill"], edgecolor="none",
-                                zorder=1.45))
+                                zorder=1.65))
 
-    # Solder-mask opening: exposed board with the copper beneath re-drawn
-    # bright, clipped to the opening. The opening shapes are padring-
-    # footprint-local, unlike the global board data around them. Boards
-    # open the cavity in several shapes (1x0.5: inner die rect + beveled
-    # cavity poly) — clip to the union via a compound path.
-    open_polys = []
-    for shape in cob["graphics"].get("F.Mask", []):
-        if shape["type"] == "rect" and "start" in shape:
-            (x0, y0) = local_to_plot(cob, *shape["start"])
-            (x1, y1) = local_to_plot(cob, *shape["end"])
-            open_polys.append([(min(x0, x1), min(y0, y1)),
-                               (max(x0, x1), min(y0, y1)),
-                               (max(x0, x1), max(y0, y1)),
-                               (min(x0, x1), max(y0, y1))])
-        elif shape["type"] == "poly" and shape.get("pts"):
-            open_polys.append([local_to_plot(cob, px, py)
-                               for px, py in shape["pts"]])
-    if open_polys:
-        for poly in open_polys:
-            ax.add_patch(Polygon(poly, closed=True,
-                                 facecolor=PCB_STYLE["bare"],
-                                 edgecolor=PCB_STYLE["cu"], lw=0.5 * fs,
-                                 zorder=1.8))
-        verts, codes = [], []
-        for poly in open_polys:
-            verts.extend(poly)
-            codes.extend([MplPath.MOVETO] + [MplPath.LINETO] * (len(poly) - 1))
-        open_clip = PathPatch(MplPath(verts, codes), facecolor="none",
-                              edgecolor="none", zorder=-1)
-        ax.add_patch(open_clip)
-    else:
-        open_clip = None
-    if open_clip is not None:
-        for pts in pour_pts:
-            p = Polygon([to_plot(cob, px, py) for px, py in pts], closed=True,
-                        facecolor=PCB_STYLE["cu"], edgecolor="none", zorder=2)
-            ax.add_patch(p)
-            p.set_clip_path(open_clip)
-        bright = LineCollection(
-            [(f_segs[i], f_segs[i + 1]) for i in range(0, len(f_segs), 2)],
-            colors=PCB_STYLE["cu"], linewidths=f_widths, capstyle="round",
-            zorder=1.9)  # under the die render (2) — these route beneath it
-        ax.add_collection(bright)
-        bright.set_clip_path(open_clip)
-        # Vias inside the opening are exposed too (the mask is open
-        # there) — the bare-laminate fill above would otherwise hide
-        # them. Gold-plated barrel, dark drill, clipped to the opening
-        # and still under the die render.
-        for v in [*cob.get("vias", []), *stitch_vias]:
-            vx, vy = to_plot(cob, v["x_mm"], v["y_mm"])
-            barrel = Circle((vx, vy), v["size_mm"] / 2, facecolor=PCB_STYLE["cu"],
-                            edgecolor="none", zorder=1.95)
-            ax.add_patch(barrel)
-            barrel.set_clip_path(open_clip)
-            if v.get("drill_mm"):
-                drill = Circle((vx, vy), v["drill_mm"] / 2, facecolor=PCB_STYLE["drill"],
-                               edgecolor="none", zorder=1.96)
-                ax.add_patch(drill)
-                drill.set_clip_path(open_clip)
-
-    # Non-padring footprint copper (e.g. the logo's copper artwork):
-    # filled shapes in global board frame, muted under the mask — then
-    # redrawn bright where the same shape opens the mask (KiCad 8 puts
-    # `(layers "F.Cu" "F.Mask")` on one poly = exposed copper).
-    for shape in cob["board_graphics"].get("F.Cu", []):
-        bright = "F.Mask" in shape.get("layers", ())
-        fill = PCB_STYLE["cu"] if bright else PCB_STYLE["trace"]
-        zo = 2.5 if bright else 1.15  # bright copper sits over the mask
-        if shape["type"] == "poly" or "pts" in shape:
-            ax.add_patch(Polygon([to_plot(cob, px, py) for px, py in shape["pts"]],
-                                 closed=True, facecolor=fill, edgecolor="none",
-                                 zorder=zo))
-        elif shape["type"] == "rect" and "start" in shape:
-            (sx0, sy0) = to_plot(cob, *shape["start"])
-            (sx1, sy1) = to_plot(cob, *shape["end"])
-            ax.add_patch(Rectangle((min(sx0, sx1), min(sy0, sy1)),
-                                   abs(sx1 - sx0), abs(sy1 - sy0),
-                                   facecolor=fill, edgecolor="none", zorder=zo))
-        elif shape["type"] == "circle" and "center" in shape:
-            (cx, cy) = to_plot(cob, *shape["center"])
-            (ex, ey) = to_plot(cob, *shape["end"])
-            ax.add_patch(Circle((cx, cy), math.hypot(ex - cx, ey - cy),
-                                facecolor=fill, edgecolor="none", zorder=zo))
-
-    # Padring-footprint copper: the QR-alignment circle next to pad 0
-    # (0.5x1 board) and the corner fiducial squares — footprint-local,
-    # sitting in the open cavity, so drawn as exposed copper.
-    for shape in cob["graphics"].get("F.Cu", []):
-        if shape["type"] == "circle" and "center" in shape:
-            (cx, cy) = local_to_plot(cob, *shape["center"])
-            (ex, ey) = local_to_plot(cob, *shape["end"])
-            ax.add_patch(Circle((cx, cy), math.hypot(ex - cx, ey - cy),
-                                facecolor=PCB_STYLE["cu"], edgecolor="none",
-                                zorder=2.5))
-        elif shape["type"] == "poly" or "pts" in shape:
-            ax.add_patch(Polygon([local_to_plot(cob, px, py)
-                                  for px, py in shape["pts"]],
-                                 closed=True, facecolor=PCB_STYLE["cu"],
-                                 edgecolor="none", zorder=2.5))
-
-    # Padring-footprint silk (filled corner dot, edge marks) — footprint-
-    # local like the copper above; MOSB's board is the first with any.
-    # Silk belongs under the mask-opening fill: manufacturers suppress
-    # silkscreen over mask cutouts, so the opening clips it realistically.
-    _draw_shapes(ax, cob["graphics"].get("F.SilkS", []),
-                 dict(color=PCB_STYLE["silk"]), zorder=1.7, pt_per_mm=pt_per_mm,
-                 xf=lambda p: local_to_plot(cob, *p), outline_only=("rect",))
-
-    # Board silkscreen (pin-1 marker, marking box) — global board frame,
-    # unlike the footprint-local graphics above; strokes at their KiCad
-    # widths. The marking box reserves space for the fab's serial number,
-    # so it reads as a frame, not painted silk. Eco layers are assembly
-    # planning, not bonding info — skipped.
-    _draw_shapes(ax, cob["board_graphics"].get("F.SilkS", []),
-                 dict(color=PCB_STYLE["silk"]), zorder=1.7, cob=cob,
-                 pt_per_mm=pt_per_mm, outline_only=("rect",))
+    _draw_region(ax, silk, 1.7, facecolor=PCB_STYLE["silk"], edgecolor="none")
 
     # Bond pads: gold ENIG ring with a class-colored rim; the mechanical
     # extras (paddle + mounting thru-holes) are drawn dashed / as holes.
@@ -771,6 +751,11 @@ def draw_board(ax: plt.Axes, cob: dict, fs: float, show_numbers: bool = True,
                         zorder=7)
 
 
+def load_die_img(design: dict) -> np.ndarray:
+    """The die render as uint8 RGBA (see make_diagrams.load_background)."""
+    return load_background(REPO / design["bg_png"])
+
+
 def draw_die(ax: plt.Axes, design: dict, fs: float, show_numbers: bool = True,
              img: np.ndarray | None = None) -> None:
     """Die render in the cavity + pad rectangles colored by die net class."""
@@ -778,14 +763,13 @@ def draw_die(ax: plt.Axes, design: dict, fs: float, show_numbers: bool = True,
     w_mm, h_mm = design["die_w_um"] / 1000.0, design["die_h_um"] / 1000.0
 
     if img is None:
-        img = mpimg.imread(REPO / design["bg_png"])
+        img = load_die_img(design)
     # origin="upper": PNG top row = display-frame top = plot-frame top.
-    # interpolation="nearest": the two-tone dithered render must survive
-    # the PDF resample (displayed inches × PDF_RASTER_DPI) pixel-for-pixel —
-    # bilinear creates gray values that explode the flate stream (GD03's
-    # die alone was 10.9 MB compressed).
+    # interpolation="none": the PDF embeds the two-tone dithered render
+    # pixel-for-pixel, unresampled (see PDF_RASTER_DPI); the PNG
+    # previews fall back to nearest.
     ax.imshow(img, extent=(-w_mm / 2, w_mm / 2, -h_mm / 2, h_mm / 2),
-              origin="upper", zorder=2, interpolation="nearest")
+              origin="upper", zorder=2, interpolation="none")
     ax.add_patch(Rectangle((-w_mm / 2, -h_mm / 2), w_mm, h_mm, fill=False,
                            edgecolor="black", lw=0.8 * fs, zorder=2.5))
 
@@ -851,7 +835,7 @@ def board_rocket_mm(cob: dict) -> tuple[float, float, float] | None:
 
     The logo is board-level artwork: every poly in board F.SilkS/F.Cu
     (the F.SilkS rect is the fab's serial-number marking box, excluded
-    the same way _draw_shapes' outline_only excludes it).
+    the same way draw_board's outline_only excludes it).
     """
     xs, ys = [], []
     for lay in ("F.SilkS", "F.Cu"):
@@ -874,39 +858,47 @@ def qr_fiducial_target(cob: dict) -> dict | None:
 
     boards.json declares the convention (qr_alignment on the parsed JSON:
     "copper-circle" = the padring footprint's F.Cu circle next to pad 0,
-    "rocket" = the board's rocket logo); the geometry is derived here as
-    before and must match the declaration — a mismatch means the kicad
-    file or boards.json drifted, and the factory-facing callout must not
-    silently change.
+    "silk-circle" = the same marker on F.SilkS (1x0.5 padrings), "rocket"
+    = the board's rocket logo). Candidates are derived in that priority
+    order; a declared kind picks its own candidate, and a declaration
+    with no matching geometry — or a derived kind that contradicts the
+    declaration — means the kicad file or boards.json drifted, and the
+    factory-facing callout must not silently change.
     """
     declared = cob.get("qr_alignment")
-    target = None
-    for s in cob["graphics"].get("F.Cu", []):
-        if s.get("type") == "circle" and "center" in s:
-            cx, cy = local_to_plot(cob, *s["center"])
-            ex, ey = local_to_plot(cob, *s["end"])
-            target = {"kind": "copper-circle", "cx": cx, "cy": cy,
-                      "r": math.hypot(ex - cx, ey - cy) + 0.25,
-                      "note": FIDUCIAL_NOTE_CIRCLE, "note_zh": FIDUCIAL_NOTE_CIRCLE_ZH,
-                      "label": CIRCLE_LABEL, "label_zh": CIRCLE_LABEL_ZH,
-                      "anchor": "left"}
-            break
-    if target is None:
-        rocket = board_rocket_mm(cob)
-        if rocket is not None:
-            rx, ry, rr = rocket
-            target = {"kind": "rocket", "cx": rx, "cy": ry, "r": rr,
-                      "note": FIDUCIAL_NOTE_ROCKET, "note_zh": FIDUCIAL_NOTE_ROCKET_ZH,
-                      "label": ROCKET_LABEL, "label_zh": ROCKET_LABEL_ZH}
-    if target is None:
+    candidates: list[dict] = []
+    for layer, kind in (("F.Cu", "copper-circle"), ("F.SilkS", "silk-circle")):
+        for s in cob["graphics"].get(layer, []):
+            if s.get("type") == "circle" and "center" in s:
+                silk = kind == "silk-circle"
+                cx, cy = local_to_plot(cob, *s["center"])
+                ex, ey = local_to_plot(cob, *s["end"])
+                candidates.append({
+                    "kind": kind, "cx": cx, "cy": cy,
+                    "r": math.hypot(ex - cx, ey - cy) + 0.25,
+                    "note": FIDUCIAL_NOTE_SILK if silk else FIDUCIAL_NOTE_CIRCLE,
+                    "note_zh": FIDUCIAL_NOTE_SILK_ZH if silk else FIDUCIAL_NOTE_CIRCLE_ZH,
+                    "label": SILK_LABEL if silk else CIRCLE_LABEL,
+                    "label_zh": SILK_LABEL_ZH if silk else CIRCLE_LABEL_ZH,
+                    "anchor": "left"})
+                break  # one fiducial circle per padring layer
+    rocket = board_rocket_mm(cob)
+    if rocket is not None:
+        rx, ry, rr = rocket
+        candidates.append({"kind": "rocket", "cx": rx, "cy": ry, "r": rr,
+                           "note": FIDUCIAL_NOTE_ROCKET,
+                           "note_zh": FIDUCIAL_NOTE_ROCKET_ZH,
+                           "label": ROCKET_LABEL, "label_zh": ROCKET_LABEL_ZH})
+    if not candidates:
         return None
-    if declared and declared != target["kind"]:
-        raise SystemExit(
-            f"board {cob.get('board', cob['source'])}: boards.json declares "
-            f"qr_alignment={declared!r} but the geometry shows "
-            f"{target['kind']!r} — the kicad file or the knowledgebase "
-            f"drifted")
-    return target
+    for target in candidates:
+        if not declared or target["kind"] == declared:
+            return target
+    raise SystemExit(
+        f"board {cob.get('board', cob['source'])}: boards.json declares "
+        f"qr_alignment={declared!r} but the geometry only offers "
+        f"{[c['kind'] for c in candidates]} — the kicad file or the "
+        f"knowledgebase drifted")
 
 
 def draw_fiducials(ax: plt.Axes, cob: dict, fs: float, y_top: float,
@@ -965,7 +957,7 @@ def draw_qr_zoom(fig: plt.Figure, ax: plt.Axes, design: dict, fs: float,
     ax.add_patch(Circle((qx, qy), qr_r, fill=False,
                         edgecolor=FIDUCIAL_COLOR, lw=1.5 * fs, zorder=8))
 
-    fig.canvas.draw()  # settle the equal-aspect box before fig-space mapping
+    ax.apply_aspect()  # settle the equal-aspect box before fig-space mapping
 
     def to_fig(x: float, y: float) -> tuple[float, float]:
         px, py = ax.transData.transform((x, y))
@@ -992,8 +984,12 @@ def draw_qr_zoom(fig: plt.Figure, ax: plt.Axes, design: dict, fs: float,
     w_mm = design["die_w_um"] / 1000.0
     h_mm = design["die_h_um"] / 1000.0
     half = QR_ZOOM_VIEW_MM / 2
-    axz.imshow(img, extent=(-w_mm / 2, w_mm / 2, -h_mm / 2, h_mm / 2),
-               origin="upper", interpolation="nearest")
+    # Only the viewed window: handed the whole die, the PDF would embed
+    # a second full-size copy of the render behind the inset's clip.
+    zimg, zextent = crop_image(
+        img, (-w_mm / 2, w_mm / 2, -h_mm / 2, h_mm / 2),
+        (qx - half, qx + half, qy - half, qy + half))
+    axz.imshow(zimg, extent=zextent, origin="upper", interpolation="none")
     axz.set_xlim(qx - half, qx + half)
     axz.set_ylim(qy - half, qy + half)
     axz.set_xticks(())
@@ -1106,14 +1102,18 @@ def two_legends(ax: plt.Axes, die_classes: list[str], pcb_classes: list[str],
               fontsize=6 * fs, title_fontsize=6.5 * fs, frameon=False)
 
 
-def build_page(design: dict, cob: dict, bonding: bool) -> plt.Figure:
+def build_page(design: dict, cob: dict, bonding: bool,
+               img: np.ndarray) -> plt.Figure:
     """Page 2 (placement) or page 3 (bonding) on the shared A4 template.
 
     fs scales fonts and line widths so the 8.5×10 in reference layout
-    shrinks proportionally onto A4. The die data is always the display
-    frame here (GDS-frame designs are converted by render_design), and
-    cob["view_rot"] reflects the whole drawn board 180° about the
-    padring origin (ws-run2: pin-1 bottom-left).
+    shrinks proportionally onto A4. The die data is the frame page 1
+    drew it in (GDS-frame designs pass through as-is; display-frame
+    ones were converted by render_design), and cob["view_rot"] reflects
+    a whole drawn board 180° rotation about the padring origin — used
+    when a board is authored opposite to the wanted page view (the
+    run-1 boards drawn for ws-run2; the run-2 boards need no rotation).
+    img is the die render from load_die_img, shared by both pages.
     """
     die_classes = sorted({classify_net(p["net"]) for p in design["pads"]},
                          key=list(DIE_CLASS_LABELS).index)
@@ -1133,12 +1133,14 @@ def build_page(design: dict, cob: dict, bonding: bool) -> plt.Figure:
     # must see the limits the page is rendered with.
     x0, y0, x1, y1 = board_bounds(cob)
     ax.set_xlim(x0 - 1.2, x1 + 1.2)
-    if cob.get("view_rot"):
+    # Callouts hang below the board when the die is drawn GDS-frame (QR
+    # bottom-left, so the zoom inset + fiducial label sit low) or the
+    # view is rotated; otherwise they sit above.
+    if cob.get("view_rot") or design.get("draw_gds_frame"):
         ax.set_ylim(y0 - 2.2, y1 + 1.2)  # callouts hang below the board
     else:
         ax.set_ylim(y0 - 1.2, y1 + 2.2)
 
-    img = mpimg.imread(REPO / design["bg_png"])
     if design.get("img_rot"):
         # GDS-frame render: pages 2-3 draw the die display-frame.
         img = np.rot90(img, 2)
@@ -1232,13 +1234,18 @@ def to_display_frame(design: dict) -> dict:
     return d
 
 
-def render_design(design: dict, cob: dict, cfg: dict) -> Path:
-    """Write bonding-diagrams/<reticle>/<name>_<slot>.pdf (3 pages) + PNG previews."""
+def render_design(design: dict, cob: dict, cfg: dict,
+                  previews: bool = False) -> Path:
+    """Write bonding-diagrams/<reticle>/<name>_<slot>.pdf (3 pages); with
+    `previews`, also a 600 dpi PNG of each page."""
     cob["view_rot"] = cfg["view_rotation_deg"] == 180
-    # The die's drawn orientation is placement ⊕ view. When that lands
-    # 180° away from the stored (page-1) frame, pages 2-3 need the
-    # display-frame conversion; equal frames draw the stored data as-is.
+    # The die's drawn orientation is its seat in the padring footprint
+    # (placement, GDS→footprint-local) ⊕ the footprint's own rotation on
+    # the board ⊕ the view rotation. When that lands 180° away from the
+    # stored (page-1) frame, pages 2-3 need the display-frame conversion;
+    # equal frames draw the stored data as-is.
     drawn = (cob.get("die_placement_rotation_deg", 180)
+             + cob["padring"]["rot_deg"]
              + cfg["view_rotation_deg"]) % 360
     page1 = cfg["page1_die_rotation_deg"] % 360
     if drawn == 180 and page1 != 180:
@@ -1246,7 +1253,8 @@ def render_design(design: dict, cob: dict, cfg: dict) -> Path:
     elif drawn != page1:
         raise SystemExit(
             f"{design['name']}: unsupported orientation combination "
-            f"(placement {cob.get('die_placement_rotation_deg')}° + view "
+            f"(placement {cob.get('die_placement_rotation_deg')}° + "
+            f"footprint {cob['padring']['rot_deg']:.0f}° + view "
             f"{cfg['view_rotation_deg']}° vs page-1 frame "
             f"{cfg['page1_die_rotation_deg']}°)")
     elif drawn == 0:
@@ -1259,12 +1267,14 @@ def render_design(design: dict, cob: dict, cfg: dict) -> Path:
     stem = f"{design['name']}_{design['slot_size']}"
 
     pages_pdf = page_dir / f"{stem}_pages23.pdf"
+    img = load_die_img(design)
     with PdfPages(pages_pdf) as pdf:
         for bonding in (False, True):
-            fig = build_page(design, cob, bonding)
+            fig = build_page(design, cob, bonding, img)
             pdf.savefig(fig, dpi=PDF_RASTER_DPI)
-            tag = "p3" if bonding else "p2"
-            fig.savefig(page_dir / f"{stem}_{tag}.png", dpi=600)
+            if previews:
+                tag = "p3" if bonding else "p2"
+                fig.savefig(page_dir / f"{stem}_{tag}.png", dpi=600)
             plt.close(fig)
 
     page1 = build_pinout_page(design)
@@ -1276,7 +1286,8 @@ def render_design(design: dict, cob: dict, cfg: dict) -> Path:
     with open(out, "wb") as f:
         writer.write(f)
 
-    if shutil.which("pdftoppm"):  # p1 preview; p2/p3 save PNGs directly above
+    # p1 preview; p2/p3 save PNGs directly above
+    if previews and shutil.which("pdftoppm"):
         subprocess.run(
             ["pdftoppm", "-png", "-r", "600", "-f", "1", "-l", "1", "-singlefile",
              str(out), str(page_dir / f"{stem}_p1")], check=True)
@@ -1300,6 +1311,13 @@ def main() -> None:
                     help="render one die of each slot size per reticle on "
                          "every board instead of the full batch — fast "
                          "end-to-end check")
+    ap.add_argument("--previews", action="store_true",
+                    help="also write a 600 dpi PNG of every page to "
+                         "tmp/<reticle>/pages/ (slow — nearly doubles the "
+                         "render time)")
+    ap.add_argument("--jobs", type=int, default=4,
+                    help="designs rendered in parallel (default 4; each "
+                         "worker holds a full-size die render in memory)")
     args = ap.parse_args()
 
     if args.board:
@@ -1331,15 +1349,35 @@ def main() -> None:
     if args.smoke and not (args.board or args.cob):
         cob_paths = [REPO / "tmp" / "cob" / f"{bid}.json"
                      for bid in load_boards()]
-    written = 0
+    jobs = []
     for cob_path in cob_paths:
         cob = json.loads(cob_path.read_text())
-        written += run_board(cob, designs)
-    print(f"{written} PDF(s) written")
+        jobs += board_jobs(cob, designs)
+    if args.jobs <= 1 or len(jobs) <= 1:
+        for job in jobs:
+            print(f"wrote {render_design(*job, previews=args.previews)}")
+    else:
+        # Workers re-import this module, so hand them this run's stamp —
+        # every page of a batch must carry the same timestamp.
+        with ProcessPoolExecutor(max_workers=min(args.jobs, len(jobs)),
+                                 initializer=_set_stamp,
+                                 initargs=(GENERATED_STAMP,)) as pool:
+            futures = [pool.submit(render_design, *job, previews=args.previews)
+                       for job in jobs]
+            for future in as_completed(futures):
+                print(f"wrote {future.result()}", flush=True)
+    print(f"{len(jobs)} PDF(s) written")
 
 
-def run_board(cob: dict, designs: list[dict]) -> int:
-    """Render the designs that belong on this board; returns the count."""
+def _set_stamp(stamp: str) -> None:
+    global GENERATED_STAMP
+    GENERATED_STAMP = stamp
+
+
+def board_jobs(cob: dict, designs: list[dict]) -> list[tuple]:
+    """The designs that belong on this board, as render_design
+    (design, cob, cfg) argument tuples; the rest are SKIPped with the
+    reason."""
     ring = [p for p in cob["pads"] if p["num"] not in board_extras(cob)]
     # Die must physically fit the board's die site: parse stamps the
     # asserted boards.json site; fall back to the smallest F.Mask opening
@@ -1359,20 +1397,30 @@ def run_board(cob: dict, designs: list[dict]) -> int:
                     cavity = (w, h)
     # Knowledgebase routing: a die claimed by name in another board's
     # "designs" renders only there; otherwise only the board serving its
-    # slot may take it. Geometry alone can't disambiguate overlapping
-    # boards (MOSB's 74-pad die fits the 1x1 site too).
+    # slot may take it. Claims are scoped to the die's wafer run — every
+    # run re-spins each slot board (run-1 "1x1" vs run-2 "run2-1x1") —
+    # and geometry alone can't disambiguate them (MOSB's 74-pad die
+    # fits the 1x1 site too).
     boards_kb = load_boards()
     this_board = cob.get("board")
-    written = 0
+
+    def serves_run(e: dict, reticle: str) -> bool:
+        declared = e.get("reticles")
+        return not declared or reticle in declared
+
+    jobs = []
     for design in designs:
+        reticle = design.get("reticle", "ws-run1")
         claims = [bid for bid, e in boards_kb.items()
-                  if design["name"] in e.get("designs", ())]
+                  if serves_run(e, reticle)
+                  and design["name"] in e.get("designs", ())]
         if claims and this_board not in claims:
             print(f"SKIP {design['name']}: claimed by board {claims[0]}")
             continue
         if not claims:
             slot_claims = [bid for bid, e in boards_kb.items()
-                           if e.get("slot") == design["slot_size"]]
+                           if serves_run(e, reticle)
+                           and e.get("slot") == design["slot_size"]]
             if slot_claims and this_board not in slot_claims:
                 print(f"SKIP {design['name']}: slot {design['slot_size']} "
                       f"served by board {slot_claims[0]}")
@@ -1392,11 +1440,9 @@ def run_board(cob: dict, designs: list[dict]) -> int:
                   f"{dw:.2f}×{dh:.2f} mm does not fit die site "
                   f"{cavity[0]:.2f}×{cavity[1]:.2f} mm — wrong board")
             continue
-        out = render_design(design, cob, run_config(
-            design.get("reticle", "ws-run1"), design["name"]))
-        print(f"wrote {out}")
-        written += 1
-    return written
+        jobs.append((design, cob, run_config(
+            design.get("reticle", "ws-run1"), design["name"])))
+    return jobs
 
 
 if __name__ == "__main__":

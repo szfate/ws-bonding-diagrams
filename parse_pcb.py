@@ -12,7 +12,7 @@ Callers must negate y before plotting in a math-up frame (see
 PAD_MAPPING.md §4 in wafer-space-die-pad-diagrams for the full trap).
 
 Usage:
-    uv run parse_pcb.py --board tqva [--allow-dirty]
+    uv run parse_pcb.py --board tqva [--allow-dirty] [--refill]
     uv run parse_pcb.py [--pcb PATH] [--out PATH]     # manual, no boards.json
 """
 
@@ -23,7 +23,7 @@ import json
 import math
 from pathlib import Path
 
-from boards import fetch_pcb, load_boards, resolve_board
+from boards import fetch_pcb, load_boards, refill_pcb, resolve_board
 
 REPO = Path(__file__).resolve().parent
 DEFAULT_PCB = REPO.parent / "chip-on-board-wire-bonded-pcbs" / "run-1" / "1x1-cob" / "1x1-mezzanine.kicad_pcb"
@@ -248,6 +248,7 @@ def extract(pcb_path: Path, padring_fp: str | None = None) -> dict:
     pads_out: list[dict] = []
     graphics: dict[str, list] = {}
     board_graphics: dict[str, list] = {}
+    thru_holes: list[dict] = []
     padring_summary = None
     other_footprints = []
 
@@ -274,9 +275,19 @@ def extract(pcb_path: Path, padring_fp: str | None = None) -> dict:
         else:
             # Front-side furniture of the other footprints (pin-1 silk
             # marker; everything else on this board is back-side), in
-            # global coordinates.
+            # global coordinates. Thru-hole pads (run-2's pin1 fiducial
+            # J1 — the orientation hole in the board corner) render as
+            # holes, so collect them like the padring's GND stitches.
             fx, fy, frot = summary["at_mm"] + [summary["rot_deg"]]
             r = math.radians(frot)
+            for pad_node in children(fp, "pad"):
+                p = parse_pad(pad_node)
+                if p["type"] == "smd" or not p.get("size_mm"):
+                    continue
+                thru_holes.append({
+                    "x_mm": fx + p["x_mm"] * math.cos(r) - p["y_mm"] * math.sin(r),
+                    "y_mm": fy + p["x_mm"] * math.sin(r) + p["y_mm"] * math.cos(r),
+                    "size_mm": max(p["size_mm"]), "drill_mm": p.get("drill_mm")})
             for g_node in _find_all(fp, "fp_line") + _find_all(fp, "fp_rect") + \
                     _find_all(fp, "fp_poly") + _find_all(fp, "fp_circle") + _find_all(fp, "fp_arc"):
                 g = parse_graphic(g_node)
@@ -341,11 +352,17 @@ def extract(pcb_path: Path, padring_fp: str | None = None) -> dict:
     for z in _find_all(root, "zone"):
         net_name = first(z, "net_name")
         net = net_name[1] if net_name else ""
+        # Teardrops are stored as tiny zones (attr → teardrop); they are
+        # part of the trace they widen, not pour, so renderers need to
+        # tell them apart.
+        attr = first(z, "attr")
+        teardrop = bool(attr and first(attr, "teardrop"))
         for fp_node in _find_all(z, "filled_polygon"):
             layer, pts_node = first(fp_node, "layer"), first(fp_node, "pts")
             if not (layer and pts_node):
                 continue
             zone_polygons.append({"layer": layer[1], "net": net,
+                                  "teardrop": teardrop,
                                   "pts": _xy_list(pts_node)})
 
     texts = [t for t in (parse_text(n) for n in _find_all(root, "gr_text")) if t]
@@ -357,6 +374,7 @@ def extract(pcb_path: Path, padring_fp: str | None = None) -> dict:
         "graphics": graphics,
         "edge_cuts": edge_cuts,
         "other_footprints": other_footprints,
+        "thru_holes": thru_holes,
         "segments": segments,
         "vias": vias,
         "zone_polygons": zone_polygons,
@@ -367,14 +385,25 @@ def extract(pcb_path: Path, padring_fp: str | None = None) -> dict:
 
 def cavity_mm(data: dict) -> tuple[float, float] | None:
     """Smallest axis-aligned F.Mask opening rect, (w, h) mm — the die site
-    the placement guard fits die sizes against."""
+    the placement guard fits die sizes against. KiCad 8 exports the
+    opening either as a rect or as a 4-point poly with the same corners
+    (run-2's 1x1), so take both."""
     cavity = None
     for s in data["graphics"].get("F.Mask", []):
+        pts = None
         if s["type"] == "rect" and "start" in s:
-            w = abs(s["end"][0] - s["start"][0])
-            h = abs(s["end"][1] - s["start"][1])
-            if cavity is None or w * h < cavity[0] * cavity[1]:
-                cavity = (w, h)
+            pts = [s["start"], s["end"]]
+        elif s["type"] == "poly" and s.get("pts") and len(s["pts"]) == 4:
+            xs = sorted(p[0] for p in s["pts"])
+            ys = sorted(p[1] for p in s["pts"])
+            if len(set(xs)) == 2 and len(set(ys)) == 2:  # axis-aligned quad
+                pts = [(xs[0], ys[0]), (xs[1], ys[1])]
+        if not pts:
+            continue
+        w = abs(pts[1][0] - pts[0][0])
+        h = abs(pts[1][1] - pts[0][1])
+        if cavity is None or w * h < cavity[0] * cavity[1]:
+            cavity = (w, h)
     return cavity
 
 
@@ -469,6 +498,10 @@ def main() -> None:
     ap.add_argument("--allow-dirty", action="store_true",
                     help="render from a locally-dirty board file anyway "
                          "(outputs flagged untraced)")
+    ap.add_argument("--refill", action="store_true",
+                    help="refill the zones with kicad-cli on a copy in "
+                         "tmp/refill/ before parsing, for boards saved "
+                         "with stale pours (outputs flagged refilled)")
     ap.add_argument("--pcb", type=Path, default=DEFAULT_PCB,
                     help="manual mode: kicad_pcb path (ignores boards.json)")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -480,8 +513,14 @@ def main() -> None:
         if args.out == DEFAULT_OUT:
             args.out = REPO / "tmp" / "cob" / f"{board_id}.json"
 
+    if args.refill:
+        args.pcb = refill_pcb(args.pcb, board_id if args.board
+                              else args.out.stem)
+
     padring_fp = entry.get("padring_fp") if args.board else None
     data = extract(args.pcb, padring_fp=padring_fp)
+    # The copper then no longer matches the pinned file byte-for-byte.
+    data["refilled"] = args.refill
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
     if args.board:
@@ -505,6 +544,8 @@ def main() -> None:
         trace = f"rev {meta['rev'][:10]}"
         if meta["dirty"]:
             trace += " (DIRTY — untraced)"
+        if args.refill:
+            trace += " (zones refilled)"
         print(f"board {board_id}: {trace}")
     print(f"wrote {args.out}")
 

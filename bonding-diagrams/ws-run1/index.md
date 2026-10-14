@@ -1,9 +1,8 @@
 # Bonding diagrams — ws-run1
 
 One 3-page PDF per design: die pinout, placement, bonding.
-Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 
-## Board `0p5x1` (3 designs)
+## Board `0p5x1` @ `90fc89d`, zones refilled (3 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -11,7 +10,7 @@ Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 | HZ80_chip_top_14_0 | 0.5x1 | 1936×5122 | 72 | 72 | HZ80_chip_top_14_0_0.5x1.pdf |
 | TQVB_chip_top_14_6 | 0.5x1 | 1936×5122 | 72 | 72 | TQVB_chip_top_14_6_0.5x1.pdf |
 
-## Board `1x0p5` (7 designs)
+## Board `1x0p5` @ `90fc89d`, zones refilled (7 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -23,7 +22,7 @@ Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 | TQVC_chip_top_12_8 | 1x0.5 | 3932×2531 | 72 | 72 | TQVC_chip_top_12_8_1x0.5.pdf |
 | TQVC_chip_top_8_8 | 1x0.5 | 3932×2531 | 72 | 72 | TQVC_chip_top_8_8_1x0.5.pdf |
 
-## Board `1x1` (21 designs)
+## Board `1x1` @ `90fc89d`, zones refilled (21 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -49,14 +48,14 @@ Boards pinned at chip-on-board-wire-bonded-pcbs `90fc89d`.
 | TZ01_chip_top_2_4 | 1x1 | 3932×5122 | 74 | 74 | TZ01_chip_top_2_4_1x1.pdf |
 | WSLG_chip_top_10_2 | 1x1 | 3932×5122 | 74 | 74 | WSLG_chip_top_10_2_1x1.pdf |
 
-## Board `mosb` (2 designs)
+## Board `mosb` @ `eb19b49`, zones refilled (2 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
 | MOSB_chip_top_4_0 | 1x1 | 3932×5122 | 74 | 74 | MOSB_chip_top_4_0_1x1.pdf |
 | MOSB_chip_top_4_2 | 1x1 | 3932×5122 | 74 | 74 | MOSB_chip_top_4_2_1x1.pdf |
 
-## Board `tqva` (1 designs)
+## Board `tqva` @ `90fc89d`, zones refilled (1 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|

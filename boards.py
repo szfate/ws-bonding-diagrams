@@ -16,7 +16,8 @@ Retrieval is per-file: a repo is cloned once into tmp/repos/ with
 --filter=blob:none (history and trees, no file contents), and each
 board's .kicad_pcb is checked out at its pinned rev on demand — the
 .kicad_pcb format embeds its footprints, so one file is all a render
-needs. A "git" field naming an existing local directory is used in
+needs. Its .kicad_pro is checked out beside it: the design rules in it
+decide how KiCad refills the zones. A "git" field naming an existing local directory is used in
 place of a clone, with HEAD required to match the pinned rev and the
 board file required to be clean (override: --allow-dirty, which flags
 the render outputs as untraceable).
@@ -32,15 +33,19 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 BOARDS_JSON = REPO / "boards.json"
 REPO_CACHE = REPO / "tmp" / "repos"
+REFILL_DIR = REPO / "tmp" / "refill"
+KICAD_CLI_MACOS = Path("/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
 
 REQUIRED_FIELDS = ("git", "rev", "pcb", "ring_count", "extra_nums",
                    "qr_alignment", "die_site_mm")
+QR_KINDS = ("rocket", "copper-circle", "silk-circle")
 
 
 def find_pads(explicit: Path | None = None) -> Path:
@@ -76,22 +81,36 @@ def load_boards(path: Path = BOARDS_JSON) -> dict:
         if "slot" not in entry and not entry.get("designs"):
             raise SystemExit(f"{path}: board {board_id!r} serves nothing — "
                              f"set \"slot\" and/or \"designs\"")
-        bad_qr = entry["qr_alignment"] not in ("rocket", "copper-circle")
-        if bad_qr:
+        if entry["qr_alignment"] not in QR_KINDS:
             raise SystemExit(f"{path}: board {board_id!r}: qr_alignment must "
-                             f"be \"rocket\" or \"copper-circle\"")
+                             f"be one of {QR_KINDS}")
+        reticles = entry.get("reticles")
+        if reticles is not None and (
+                not isinstance(reticles, list) or not reticles
+                or not all(isinstance(r, str) for r in reticles)):
+            raise SystemExit(f"{path}: board {board_id!r}: \"reticles\" must "
+                             f"be a non-empty list of reticle names")
     return boards
 
 
 def resolve_board(boards: dict, *, board: str | None = None,
-                  design: str | None = None, slot: str | None = None
-                  ) -> tuple[str, dict]:
+                  design: str | None = None, slot: str | None = None,
+                  reticle: str | None = None) -> tuple[str, dict]:
     """Pick the board entry for a board id, a die, or a die slot.
 
     Precedence: explicit board id > die name in entry "designs" > slot
     match. Ambiguity at any level is a hard error — a wrong guess here
     prints as a wrong factory diagram.
+
+    reticle ("ws-run1"/"ws-run2") scopes the claim search to boards
+    serving that wafer run: each run re-spins every slot board, so a
+    slot like "1x1" is claimed once per run. Entries without a
+    "reticles" list serve every run.
     """
+    def serves(e: dict) -> bool:
+        declared = e.get("reticles")
+        return reticle is None or not declared or reticle in declared
+
     if board is not None:
         if board not in boards:
             raise SystemExit(f"unknown board {board!r} — "
@@ -99,8 +118,8 @@ def resolve_board(boards: dict, *, board: str | None = None,
         return board, boards[board]
 
     if design is not None:
-        claims = [bid for bid, e in boards.items()
-                  if design in e.get("designs", ())]
+        claims = [bid for bid, e in boards.items() if serves(e)
+                  and design in e.get("designs", ())]
         if len(claims) > 1:
             raise SystemExit(f"die {design!r} claimed by boards {claims} — "
                              f"disambiguate boards.json")
@@ -108,15 +127,16 @@ def resolve_board(boards: dict, *, board: str | None = None,
             return claims[0], boards[claims[0]]
 
     if slot is not None:
-        claims = [bid for bid, e in boards.items() if e.get("slot") == slot]
+        claims = [bid for bid, e in boards.items()
+                  if serves(e) and e.get("slot") == slot]
         if len(claims) > 1:
             raise SystemExit(f"slot {slot!r} served by boards {claims} — "
                              f"give one of them an explicit \"designs\" list")
         if claims:
             return claims[0], boards[claims[0]]
 
-    raise SystemExit(f"no board for design={design!r} slot={slot!r} — "
-                     f"add one to boards.json")
+    raise SystemExit(f"no board for design={design!r} slot={slot!r} "
+                     f"reticle={reticle!r} — add one to boards.json")
 
 
 def _git(args: list[str], cwd: Path | None = None) -> str:
@@ -179,7 +199,51 @@ def fetch_pcb(entry: dict, *, allow_dirty: bool = False
                       cwd=cache).returncode != 0:
         print(f"fetching pinned rev {rev[:10]} from origin")
         _git(["fetch", "origin", rev], cwd=cache)
-    # Path-limited checkout: pulls only this board's blob from the
+    # Path-limited checkout: pulls only this board's blobs from the
     # promisor remote. Idempotent for repeat runs at the same rev.
-    _git(["checkout", "--quiet", rev, "--", entry["pcb"]], cwd=cache)
+    # The .kicad_pro comes along because it holds the board's design
+    # rules: opened or refilled without it, KiCad pours the zones with
+    # its default clearances, not the ones the board is fabricated with.
+    paths = [entry["pcb"]]
+    pro = str(Path(entry["pcb"]).with_suffix(".kicad_pro"))
+    if _git(["ls-tree", "--name-only", rev, "--", pro], cwd=cache):
+        paths.append(pro)
+    _git(["checkout", "--quiet", rev, "--", *paths], cwd=cache)
     return cache / entry["pcb"], meta
+
+
+def refill_pcb(pcb_path: Path, name: str) -> Path:
+    """Refill the board's zones with KiCad; return the refilled copy.
+
+    A board saved without refilling carries stale pour polygons (the
+    pour no longer follows the tracks it was filled around). The copy
+    lives in tmp/refill/<name>/ — the source file is never touched —
+    next to a copy of the .kicad_pro beside pcb_path, which holds the
+    clearance rules the fill depends on.
+    """
+    cli = shutil.which("kicad-cli") or (
+        str(KICAD_CLI_MACOS) if KICAD_CLI_MACOS.exists() else None)
+    if not cli:
+        raise SystemExit("--refill needs KiCad's kicad-cli on PATH")
+    out_dir = REFILL_DIR / name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / pcb_path.name
+    shutil.copyfile(pcb_path, out)
+
+    pro = pcb_path.with_suffix(".kicad_pro")
+    pro_out = out.with_suffix(".kicad_pro")
+    pro_out.unlink(missing_ok=True)
+    if pro.exists():
+        shutil.copyfile(pro, pro_out)
+    else:
+        print(f"WARN: no {pro.name} for {name} — refilling with KiCad's "
+              f"default design rules")
+
+    proc = subprocess.run(
+        [cli, "pcb", "drc", "--refill-zones", "--save-board",
+         "-o", str(out_dir / "drc.rpt"), str(out)],
+        capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SystemExit(f"kicad-cli zone refill failed for {name}: "
+                         f"{(proc.stderr or proc.stdout).strip()}")
+    return out
