@@ -276,11 +276,17 @@ def pinout_pdf_for(design: dict) -> Path:
     fallback. Only matches carrying the design's exact slot suffix count:
     design names repeat across reticles with different padframes (run-1
     CAFE is 1x1, run-2 CAFE is 0.5x0.5), so a bare name match could
-    silently embed the other die's pinout.
+    silently embed the other die's pinout. The sibling folder holds run-1
+    dies only, so other reticles never fall back to it: dies are unique
+    per run even when name and slot repeat (WSLG_chip_top_10_2 is 1x1 in
+    both runs).
     """
     reticle = design.get("reticle", "ws-run1")
     suffix = f"_{design['slot_size']}.pdf"
-    for folder in (TMP_ROOT / reticle / "pinouts", SIBLING_DIAGRAMS):
+    folders = [TMP_ROOT / reticle / "pinouts"]
+    if reticle == "ws-run1":
+        folders.append(SIBLING_DIAGRAMS)
+    for folder in folders:
         matches = sorted(p for p in folder.glob(f"{design['name']}*{suffix}"))
         if matches:
             return matches[0]

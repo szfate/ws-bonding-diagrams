@@ -13,7 +13,7 @@ One 3-page PDF per design: die pinout, placement, bonding.
 | TQVA_chip_top_13_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVA_chip_top_13_8_0.5x0.5.pdf |
 | TQVD_chip_top_14_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVD_chip_top_14_8_0.5x0.5.pdf |
 
-## Board `run2-0p5x1` @ `5cb4668`, zones refilled (6 designs)
+## Board `run2-0p5x1` @ `5cb4668`, zones refilled (7 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -22,6 +22,7 @@ One 3-page PDF per design: die pinout, placement, bonding.
 | FS02_chip_top_13_0 | 0.5x1 | 1936×5122 | 72 | 72 | FS02_chip_top_13_0_0.5x1.pdf |
 | FS03_chip_top_12_0 | 0.5x1 | 1936×5122 | 72 | 72 | FS03_chip_top_12_0_0.5x1.pdf |
 | HZ80_chip_top_12_2 | 0.5x1 | 1936×5122 | 72 | 72 | HZ80_chip_top_12_2_0.5x1.pdf |
+| ISHI_ISHI-KAI_WS_RUN2_13_4 | 0.5x1 | 1936×5122 | 72 | 72 | ISHI_ISHI-KAI_WS_RUN2_13_4_0.5x1.pdf |
 | RLCM_RLCMV4_filled_14_2 | 0.5x1 | 1936×5122 | 72 | 72 | RLCM_RLCMV4_filled_14_2_0.5x1.pdf |
 
 ## Board `run2-1x0p5` @ `5cb4668`, zones refilled (15 designs)
@@ -61,7 +62,7 @@ One 3-page PDF per design: die pinout, placement, bonding.
 | T26B_tt_gf_wrapper_2_4 | 1x1 | 3932×5122 | 74 | 74 | T26B_tt_gf_wrapper_2_4_1x1.pdf |
 | WSLG_chip_top_10_2 | 1x1 | 3932×5122 | 74 | 74 | WSLG_chip_top_10_2_1x1.pdf |
 
-## No PCB — custom pad ring (4 designs)
+## No PCB — custom pad ring (3 designs)
 
 Pad count matches no COB board; these one-off pad rings most likely have no breakout PCB.
 
@@ -69,5 +70,4 @@ Pad count matches no COB board; these one-off pad rings most likely have no brea
 |---|---|---|---|---|---|
 | CLON_chip_top_2_0 | 1x1 | 3932×5122 | 32 | 32 | no PCB (custom pad ring) |
 | FC01_TOP_12_6 | 0.5x0.5 | 1936×2531 | 0 | 0 | no PCB (custom pad ring) |
-| ISHI_ISHI-KAI_WS_RUN2_13_4 | 0.5x1 | 1936×5122 | 73 | 73 | no PCB (custom pad ring) |
 | TQVE_chip_top_14_7 | 0.5x0.5 | 1936×2531 | 17 | 17 | no PCB (custom pad ring) |

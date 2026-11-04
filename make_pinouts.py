@@ -25,7 +25,6 @@ REPO = Path(__file__).resolve().parent
 
 import make_diagrams  # noqa: E402  (vendored, see its module docstring)
 from make_diagrams import (  # noqa: E402
-    _is_peripheral,
     _number_pads_ccw,
     _rotate_image_180,
     _rotate_pad_180,
@@ -38,7 +37,7 @@ from make_diagrams import (  # noqa: E402
     setup_layout_view,
 )
 from extract_dies import (DIE_RENDER_MAX_PX, TMP_ROOT, resolve_reticle,
-                          _rotate_pad_180_inplace)  # noqa: E402
+                          _rotate_pad_180_inplace, is_ring_pad)  # noqa: E402
 from runs import run_config  # noqa: E402
 
 
@@ -88,7 +87,7 @@ def main() -> None:
             continue
 
         # Same pipeline as the vendored module's main(): pads native →
-        # peripheral filter → display rotation (if configured) → CCW
+        # ring-pad filter → display rotation (if configured) → CCW
         # numbering; numbering is QR-anchored and only knows the display
         # frame, so GDS-frame output rotates back after numbering.
         pads = extract_pads(cell, layout)
@@ -101,7 +100,7 @@ def main() -> None:
             bb.right * layout.dbu,
             bb.top * layout.dbu,
         )
-        pads = [p for p in pads if _is_peripheral(p, *die_bb)]
+        pads = [p for p in pads if is_ring_pad(p, *die_bb)]
         if display_rot:
             pads = [_rotate_pad_180(p, die_bb) for p in pads]
         _number_pads_ccw(pads, die_bb)

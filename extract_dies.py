@@ -3,7 +3,7 @@
 Reuses the extraction core of the vendored make_diagrams.py (originally
 wafer-space-die-pad-diagrams; same pipeline order as its main(), so
 numbers match the sibling diagrams exactly): pads from layer 37/0, net
-labels from 81/10 + 53/10, peripheral filter, 180° display rotation,
+labels from 81/10 + 53/10, ring-pad filter (is_ring_pad), 180° display rotation,
 CCW numbering from the QR.
 
 Output coordinates are in the frame configured per reticle in runs.json
@@ -72,6 +72,21 @@ DEFAULT_DESIGNS = [
 ]
 
 
+# Bond pads sit a fixed few µm inside the die edge (28 µm on every
+# padframe of both runs). The vendored _is_peripheral scales its reach
+# with the pad's own size, so a large interior metal-top shape (run-2
+# ISHI's 680 µm VSS block at the die centre) passes it and shifts the
+# CCW numbering. Also require the pad's outer side to touch the edge band.
+RING_PAD_MAX_EDGE_GAP_UM = 100.0
+
+
+def is_ring_pad(pad, x0: float, y0: float, x1: float, y1: float) -> bool:
+    """Peripheral (vendored test) and within the bond-ring edge band."""
+    gap = min(pad.x0 - x0, x1 - pad.x1, pad.y0 - y0, y1 - pad.y1)
+    return (_is_peripheral(pad, x0, y0, x1, y1)
+            and gap <= RING_PAD_MAX_EDGE_GAP_UM)
+
+
 def resolve_reticle(arg: str) -> tuple[Path, Path]:
     """Resolve --reticle to (checkout dir, reticle OAS path).
 
@@ -131,7 +146,7 @@ def extract_design(layout: kdb.Layout, lv, name: str, force: bool,
         bb.top * layout.dbu,
     )
 
-    pads = [p for p in pads if _is_peripheral(p, *die_bb)]
+    pads = [p for p in pads if is_ring_pad(p, *die_bb)]
     # Numbering is anchored on the QR, which _number_pads_ccw only knows
     # in the display frame (QR top-right): rotate → number →, when the
     # stored frame is GDS, rotate back — identical numbers, GDS-frame

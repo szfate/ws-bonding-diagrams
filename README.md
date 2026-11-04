@@ -55,7 +55,7 @@ relative to it):
 <workspace>/
 ├── bonding-diagrams/              this repo
 ├── ws-run1/                       reticle layout — needs layout/reticle.oas
-└── wafer-space-die-pad-diagrams/  optional — falls back to its
+└── wafer-space-die-pad-diagrams/  optional — ws-run1 falls back to its
                                    diagrams/*.pdf when a pinout isn't
                                    generated locally (see make_pinouts.py)
 ```
@@ -176,8 +176,9 @@ uv run extract_dies.py --all --reticle ws-run2   # when available
 
 # 1b. Page-1 pinout PDFs. The sibling repo commits these only for run-1;
 #     other reticles need them generated (also regenerates any design the
-#     sibling is missing). Cached per design; the renderer falls back to
-#     the sibling's diagrams/*.pdf automatically.
+#     sibling is missing). Cached per design; for ws-run1 only, the
+#     renderer falls back to the sibling's diagrams/*.pdf automatically —
+#     dies are unique per run, so other reticles never borrow a run-1 PDF.
 uv run make_pinouts.py --reticle ws-run2
 
 # 2. One COB JSON per board — fetches the pinned .kicad_pcb (and its
