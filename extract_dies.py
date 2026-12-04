@@ -126,13 +126,14 @@ def _rotate_pad_180_inplace(pad, die_bb) -> None:
     pad.y0, pad.y1 = cy2 - pad.y1, cy2 - pad.y0
 
 
-def extract_design(layout: kdb.Layout, lv, name: str, force: bool,
-                   reticle: str, bg_dir: Path, display_rot: bool) -> dict:
-    """Run the sibling pipeline for one design cell and return its data dict."""
-    cell = layout.cell(name)
-    if cell is None:
-        raise SystemExit(f"design cell {name!r} not found in reticle.oas")
+def numbered_ring_pads(cell: kdb.Cell, layout: kdb.Layout,
+                       display_rot: bool) -> tuple[list, tuple]:
+    """Labelled, QR-numbered ring pads of one design cell, plus die_bb.
 
+    Coordinates are in the display frame when display_rot, else the GDS
+    frame. Shared by extract_dies and make_pinouts so page 1 and the
+    bonding pages can't disagree on numbering.
+    """
     # GDS-native frame first: net labels must be matched before rotation.
     pads = extract_pads(cell, layout)
     labels = extract_labels(cell, layout)
@@ -150,13 +151,27 @@ def extract_design(layout: kdb.Layout, lv, name: str, force: bool,
     # Numbering is anchored on the QR, which _number_pads_ccw only knows
     # in the display frame (QR top-right): rotate → number →, when the
     # stored frame is GDS, rotate back — identical numbers, GDS-frame
-    # coordinates (edges are re-classified on the stored frame below).
-    if display_rot:
-        pads = [_rotate_pad_180(p, die_bb) for p in pads]
+    # coordinates. The forward rotation is unconditional: numbering
+    # GDS-frame pads directly would start at the corner opposite the QR,
+    # and the rotate-back would then move every pad (with its net) to
+    # the diagonally opposite position.
+    pads = [_rotate_pad_180(p, die_bb) for p in pads]
     _number_pads_ccw(pads, die_bb)
     if not display_rot:
         for p in pads:
             _rotate_pad_180_inplace(p, die_bb)
+    return pads, die_bb
+
+
+def extract_design(layout: kdb.Layout, lv, name: str, force: bool,
+                   reticle: str, bg_dir: Path, display_rot: bool) -> dict:
+    """Run the sibling pipeline for one design cell and return its data dict."""
+    cell = layout.cell(name)
+    if cell is None:
+        raise SystemExit(f"design cell {name!r} not found in reticle.oas")
+
+    # Edges are re-classified on the stored frame below.
+    pads, die_bb = numbered_ring_pads(cell, layout, display_rot)
 
     slot = computed_slot_size(die_bb[2] - die_bb[0], die_bb[3] - die_bb[1])
 

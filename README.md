@@ -196,6 +196,8 @@ uv run parse_pcb.py --board run2-1x1 --refill
 uv run parse_pcb.py --board run2-1x0p5 --refill
 uv run parse_pcb.py --board run2-0p5x1 --refill
 uv run parse_pcb.py --board run2-0p5x0p5 --refill
+#    Run-2 TQVA bonds on the run-1 TQVA board (same pinout as run-1 TQVA):
+uv run parse_pcb.py --board run2-tqva --refill
 
 # 3. Optional: verify die↔PCB pad mapping geometry for a board.
 uv run verify_mapping.py --cob tmp/cob/1x1.json

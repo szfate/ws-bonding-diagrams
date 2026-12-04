@@ -15,5 +15,9 @@
       "view_rotation_deg": 0
     }
   },
-  "dies": {}
+  "dies": {
+    "TQVA_chip_top_13_8": {
+      "view_rotation_deg": 180
+    }
+  }
 }

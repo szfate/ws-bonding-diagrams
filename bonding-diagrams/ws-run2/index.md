@@ -2,7 +2,7 @@
 
 One 3-page PDF per design: die pinout, placement, bonding.
 
-## Board `run2-0p5x0p5` @ `5cb4668`, zones refilled (6 designs)
+## Board `run2-0p5x0p5` @ `5cb4668`, zones refilled (5 designs)
 
 | design | slot | die (µm) | pads | labelled | PDF |
 |---|---|---|---|---|---|
@@ -10,7 +10,6 @@ One 3-page PDF per design: die pinout, placement, bonding.
 | DPK2_chip_top_13_7 | 0.5x0.5 | 1936×2531 | 56 | 56 | DPK2_chip_top_13_7_0.5x0.5.pdf |
 | QZ80_chip_top_14_6 | 0.5x0.5 | 1936×2531 | 56 | 56 | QZ80_chip_top_14_6_0.5x0.5.pdf |
 | SALU_chip_top_13_6 | 0.5x0.5 | 1936×2531 | 56 | 56 | SALU_chip_top_13_6_0.5x0.5.pdf |
-| TQVA_chip_top_13_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVA_chip_top_13_8_0.5x0.5.pdf |
 | TQVD_chip_top_14_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVD_chip_top_14_8_0.5x0.5.pdf |
 
 ## Board `run2-0p5x1` @ `5cb4668`, zones refilled (7 designs)
@@ -61,6 +60,12 @@ One 3-page PDF per design: die pinout, placement, bonding.
 | T26A_tt_gf_wrapper_0_4 | 1x1 | 3932×5122 | 74 | 74 | T26A_tt_gf_wrapper_0_4_1x1.pdf |
 | T26B_tt_gf_wrapper_2_4 | 1x1 | 3932×5122 | 74 | 74 | T26B_tt_gf_wrapper_2_4_1x1.pdf |
 | WSLG_chip_top_10_2 | 1x1 | 3932×5122 | 74 | 74 | WSLG_chip_top_10_2_1x1.pdf |
+
+## Board `run2-tqva` @ `90fc89d`, zones refilled (1 designs)
+
+| design | slot | die (µm) | pads | labelled | PDF |
+|---|---|---|---|---|---|
+| TQVA_chip_top_13_8 | 0.5x0.5 | 1936×2531 | 56 | 56 | TQVA_chip_top_13_8_0.5x0.5.pdf |
 
 ## No PCB — custom pad ring (3 designs)
 

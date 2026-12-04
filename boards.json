@@ -97,6 +97,29 @@
       ],
       "wire_max_mm": 3.2
     },
+    "run2-tqva": {
+      "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
+      "rev": "90fc89d65ef5ee5d9beb64b12b9cc8fa4ced7f08",
+      "pcb": "run-1/tqva-cob/tqva-cob.kicad_pcb",
+      "designs": ["TQVA_chip_top_13_8"],
+      "reticles": ["ws-run2"],
+      "ring_count": 56,
+      "extra_nums": [
+        "57",
+        "58",
+        "59",
+        "60",
+        "61",
+        "62",
+        "63"
+      ],
+      "qr_alignment": "copper-circle",
+      "die_site_mm": [
+        2.5,
+        3.2
+      ],
+      "wire_max_mm": 3.2
+    },
     "run2-1x1": {
       "git": "git@github.com:wafer-space/chip-on-board-wire-bonded-pcbs.git",
       "rev": "5cb466897372ac6c9df03142287858c1c8b1c9a7",

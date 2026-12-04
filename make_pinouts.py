@@ -25,19 +25,14 @@ REPO = Path(__file__).resolve().parent
 
 import make_diagrams  # noqa: E402  (vendored, see its module docstring)
 from make_diagrams import (  # noqa: E402
-    _number_pads_ccw,
     _rotate_image_180,
-    _rotate_pad_180,
-    assign_net_names,
     computed_slot_size,
-    extract_labels,
-    extract_pads,
     render,
     render_gds_background,
     setup_layout_view,
 )
 from extract_dies import (DIE_RENDER_MAX_PX, TMP_ROOT, resolve_reticle,
-                          _rotate_pad_180_inplace, is_ring_pad)  # noqa: E402
+                          numbered_ring_pads)  # noqa: E402
 from runs import run_config  # noqa: E402
 
 
@@ -86,27 +81,8 @@ def main() -> None:
             print(f"  [{i}/{len(designs)}] {name}: cell not found, skipping")
             continue
 
-        # Same pipeline as the vendored module's main(): pads native →
-        # ring-pad filter → display rotation (if configured) → CCW
-        # numbering; numbering is QR-anchored and only knows the display
-        # frame, so GDS-frame output rotates back after numbering.
-        pads = extract_pads(cell, layout)
-        labels = extract_labels(cell, layout)
-        assign_net_names(pads, labels)
-        bb = cell.bbox()
-        die_bb = (
-            bb.left * layout.dbu,
-            bb.bottom * layout.dbu,
-            bb.right * layout.dbu,
-            bb.top * layout.dbu,
-        )
-        pads = [p for p in pads if is_ring_pad(p, *die_bb)]
-        if display_rot:
-            pads = [_rotate_pad_180(p, die_bb) for p in pads]
-        _number_pads_ccw(pads, die_bb)
-        if not display_rot:
-            for p in pads:
-                _rotate_pad_180_inplace(p, die_bb)
+        # Same numbering as extract_dies (shared helper).
+        pads, die_bb = numbered_ring_pads(cell, layout, display_rot)
         slot = computed_slot_size(die_bb[2] - die_bb[0], die_bb[3] - die_bb[1])
 
         stem = f"{name}_{slot}"
